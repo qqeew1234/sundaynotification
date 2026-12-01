@@ -1,0 +1,144 @@
+import type { SundayEventNotice } from './nexon.ts';
+import { refreshSundayEventNotice } from './nexon.ts';
+
+export const ARCHIVE_PREFIX = 'sunday:archive:v1:';
+const ARCHIVE_REFRESH_RUN_KEY = 'sunday:archive-refresh-state:v1';
+export const ARCHIVE_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const ARCHIVE_REFRESH_AFTER_MS = 25 * 24 * 60 * 60 * 1000;
+export const ARCHIVE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface ArchivedSundayEvent {
+  notice: SundayEventNotice;
+  archivedAt: string;
+  refreshedAt: string;
+  refreshAttemptDate?: string;
+}
+
+export interface ArchiveKv {
+  get<T = unknown>(key: string, type: 'json'): Promise<T | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: {
+    prefix?: string;
+    cursor?: string;
+  }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean; cursor?: string }>;
+}
+
+function archiveKey(noticeId: number): string {
+  return `${ARCHIVE_PREFIX}${noticeId}`;
+}
+
+export async function saveArchivedNotice(
+  kv: ArchiveKv,
+  notice: SundayEventNotice,
+  fetchedAt: Date,
+  storedAt: Date = fetchedAt
+): Promise<void> {
+  try {
+    const key = archiveKey(notice.noticeId);
+    const existing = await kv.get<ArchivedSundayEvent>(key, 'json');
+    const currentRefreshMs = Date.parse(existing?.refreshedAt ?? '');
+    const fetchedAtMs = fetchedAt.getTime();
+    if (Number.isFinite(currentRefreshMs) && currentRefreshMs >= fetchedAtMs) return;
+    if (storedAt.getTime() - fetchedAtMs >= ARCHIVE_MAX_AGE_MS) return;
+    const record: ArchivedSundayEvent = {
+      notice,
+      archivedAt: existing?.archivedAt ?? fetchedAt.toISOString(),
+      refreshedAt: fetchedAt.toISOString(),
+    };
+    const ageMs = Math.max(0, storedAt.getTime() - fetchedAtMs);
+    const ttl = Math.max(1, Math.floor((ARCHIVE_MAX_AGE_MS - ageMs) / 1000));
+    await kv.put(key, JSON.stringify(record), { expirationTtl: Math.min(ARCHIVE_TTL_SECONDS, ttl) });
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: 'archive_save_failed',
+      noticeId: notice.noticeId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  }
+}
+
+export async function listArchivedNotices(
+  kv: ArchiveKv,
+  now: Date = new Date()
+): Promise<ArchivedSundayEvent[]> {
+  const records: ArchivedSundayEvent[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: ARCHIVE_PREFIX, cursor });
+    for (const key of page.keys) {
+      const record = await kv.get<ArchivedSundayEvent>(key.name, 'json');
+      if (!record || !record.notice || !record.refreshedAt) continue;
+      if (now.getTime() - Date.parse(record.refreshedAt) > ARCHIVE_MAX_AGE_MS) {
+        await kv.delete(key.name);
+        continue;
+      }
+      records.push(record);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return records.sort((a, b) => Date.parse(b.notice.dateEventEnd) - Date.parse(a.notice.dateEventEnd));
+}
+
+export async function getArchivedNotice(
+  kv: ArchiveKv,
+  noticeId: number,
+  now: Date = new Date()
+): Promise<ArchivedSundayEvent | null> {
+  const key = archiveKey(noticeId);
+  const record = await kv.get<ArchivedSundayEvent>(key, 'json');
+  if (!record) return null;
+  if (now.getTime() - Date.parse(record.refreshedAt) > ARCHIVE_MAX_AGE_MS) {
+    await kv.delete(key);
+    return null;
+  }
+  return record;
+}
+
+export async function refreshDueArchivedNotices(
+  kv: ArchiveKv,
+  apiKey: string,
+  now: Date = new Date(),
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  const attemptDate = now.toISOString().slice(0, 10);
+  const runState = await kv.get<{ date: string }>(ARCHIVE_REFRESH_RUN_KEY, 'json');
+  if (runState?.date === attemptDate) return;
+  await kv.put(ARCHIVE_REFRESH_RUN_KEY, JSON.stringify({ date: attemptDate }), { expirationTtl: 24 * 60 * 60 });
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: ARCHIVE_PREFIX, cursor });
+    for (const key of page.keys) {
+      const record = await kv.get<ArchivedSundayEvent>(key.name, 'json');
+      if (!record?.notice || !record.refreshedAt) continue;
+      const age = now.getTime() - Date.parse(record.refreshedAt);
+      if (age >= ARCHIVE_MAX_AGE_MS) {
+        await kv.delete(key.name);
+        continue;
+      }
+      if (age < ARCHIVE_REFRESH_AFTER_MS || record.refreshAttemptDate === attemptDate) continue;
+
+      const remainingTtl = Math.max(1, Math.floor((ARCHIVE_MAX_AGE_MS - age) / 1000));
+      const attempted: ArchivedSundayEvent = { ...record, refreshAttemptDate: attemptDate };
+      await kv.put(key.name, JSON.stringify(attempted), { expirationTtl: remainingTtl });
+
+      try {
+        const notice = await refreshSundayEventNotice(record.notice, apiKey, fetchImpl);
+        const updated: ArchivedSundayEvent = {
+          ...record,
+          notice,
+          refreshedAt: now.toISOString(),
+          refreshAttemptDate: undefined,
+        };
+        await kv.put(key.name, JSON.stringify(updated), { expirationTtl: ARCHIVE_TTL_SECONDS });
+      } catch (error) {
+        console.error(JSON.stringify({
+          message: 'archive_refresh_failed',
+          noticeId: record.notice.noticeId,
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+}

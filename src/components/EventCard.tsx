@@ -8,17 +8,19 @@ interface EventCardProps {
   showShowcase: boolean;
   showcase: ShowcaseInfo;
   onCopy: (url: string) => void;
+  headingLevel?: 1 | 2;
 }
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\//i.test(rawUrl.trim());
 }
 
-export function EventCard({ notice, showShowcase, showcase, onCopy }: EventCardProps) {
+export function EventCard({ notice, showShowcase, showcase, onCopy, headingLevel = 2 }: EventCardProps) {
   const safeUrl = isSafeHttpUrl(notice.url) ? notice.url : '';
-  const sanitizedContents = DOMPurify.sanitize(notice.contentsHtml, {
-    USE_PROFILES: { html: true },
-  });
+  const sanitizedContents = typeof window === 'undefined'
+    ? notice.contentsHtml
+    : DOMPurify.sanitize(notice.contentsHtml, { USE_PROFILES: { html: true } });
+  const Title = headingLevel === 1 ? 'h1' : 'h2';
 
   return (
     <article className="event-panel glass-card">
@@ -29,7 +31,7 @@ export function EventCard({ notice, showShowcase, showcase, onCopy }: EventCardP
           {notice.startAt} ~ {notice.endAt}
         </span>
       </div>
-      <h2 className="event-title">{notice.title}</h2>
+      <Title className="event-title">{notice.title}</Title>
       {safeUrl && (
         <div className="event-actions">
           <a

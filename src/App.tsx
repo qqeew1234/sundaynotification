@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SundayEventApiResponse } from '../worker/nexon.ts';
+import type { InitialPage } from './page-types.ts';
 import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
 import { EventCard } from './components/EventCard.tsx';
@@ -14,17 +15,23 @@ type LoadState =
   | { kind: 'done'; data: SundayEventApiResponse }
   | { kind: 'failed'; message: string };
 
+export interface AppProps {
+  initialPage?: InitialPage;
+}
+
 function formatChecked(iso: string): string {
   const kst = new Date(Date.parse(iso) + 9 * 60 * 60 * 1000);
   const p = (v: number) => String(v).padStart(2, '0');
   return `${kst.getUTCFullYear()}-${p(kst.getUTCMonth() + 1)}-${p(kst.getUTCDate())} ${p(kst.getUTCHours())}:${p(kst.getUTCMinutes())}`;
 }
 
-export default function App() {
+export default function App({ initialPage }: AppProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const { message, showToast } = useToast();
   const push = usePushNotification(showToast);
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const [state, setState] = useState<LoadState>(() =>
+    initialPage?.kind === 'home' ? { kind: 'done', data: initialPage.data } : { kind: 'loading' }
+  );
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(
@@ -45,8 +52,9 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (initialPage) return;
     void load(false);
-  }, [load]);
+  }, [initialPage, load]);
 
   const retry = (
     <button type="button" className="glass-btn" onClick={() => void load(true)}>
@@ -66,7 +74,56 @@ export default function App() {
 
   let body;
   let checkedAt: string | null = null;
-  if (state.kind === 'loading') {
+  if (initialPage?.kind === 'archive') {
+    body = (
+      <section className="archive-page">
+        <p className="eyebrow">MAPLESTORY · SUNDAY EVENT</p>
+        <h1 className="section-title">썬데이 메이플 이벤트 모아보기</h1>
+        <p className="section-lead">현재와 지난 이벤트의 진행 기간, 공지 내용을 확인하세요.</p>
+        {initialPage.events.length ? (
+          <ol className="archive-list">
+            {initialPage.events.map((event) => (
+              <li className="archive-item" key={event.noticeId}>
+                <a href={`/events/${event.noticeId}`}>
+                  <span className="archive-period">{event.startAt} — {event.endAt}</span>
+                  <h3>{event.title}</h3>
+                  <span className="archive-link-label">이벤트 내용 보기 <span aria-hidden="true">↗</span></span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="archive-empty">새 이벤트 공지를 확인하면 이곳에 모아 보여드릴게요.</p>
+        )}
+      </section>
+    );
+  } else if (initialPage?.kind === 'event') {
+    body = (
+      <>
+        <nav className="breadcrumbs" aria-label="현재 위치">
+          <a href="/">홈</a><span aria-hidden="true">/</span><a href="/events">이벤트 모아보기</a>
+        </nav>
+        <p className="eyebrow">썬데이 메이플 이벤트</p>
+        <EventCard
+          notice={initialPage.event}
+          showShowcase={false}
+          showcase={{ title: '', dateText: '' }}
+          onCopy={(url) => void copyLink(url)}
+          headingLevel={1}
+        />
+        <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
+      </>
+    );
+  } else if (initialPage?.kind === 'not-found') {
+    body = (
+      <section className="state-card">
+        <p className="eyebrow">404 · NOT FOUND</p>
+        <h1 className="section-title">이벤트를 찾을 수 없습니다.</h1>
+        <p className="section-lead">주소가 잘못되었거나 더 이상 제공되지 않는 이벤트입니다.</p>
+        <a className="text-link" href="/events">이벤트 모아보기로 이동 <span aria-hidden="true">↗</span></a>
+      </section>
+    );
+  } else if (state.kind === 'loading') {
     body = (
       <section className="state-card glass-card">
         <div className="loading-spinner" />
@@ -123,17 +180,27 @@ export default function App() {
           <Header
             isDark={isDark}
             onToggleTheme={toggleTheme}
-            onRefresh={() => void load(true)}
-            isRefreshing={refreshing}
+            onRefresh={() => {
+              if (initialPage?.kind === 'home' || !initialPage) void load(true);
+              else window.location.reload();
+            }}
+            isRefreshing={refreshing && (initialPage?.kind === 'home' || !initialPage)}
             isPushSupported={push.isSupported}
             isPushSubscribed={push.isSubscribed}
             isPushLoading={push.isLoading}
             onTogglePush={() => void push.togglePush()}
           />
-          <main className="main-column">{body}</main>
+          <nav className="site-nav" aria-label="주요 메뉴">
+            <a href="/" aria-current={initialPage?.kind === 'home' ? 'page' : undefined}>이번 주 이벤트</a>
+            <a href="/events" aria-current={initialPage?.kind === 'archive' || initialPage?.kind === 'event' ? 'page' : undefined}>이벤트 모아보기</a>
+          </nav>
+          <main className={`main-column page-${initialPage?.kind ?? 'home'}`}>
+            {initialPage?.kind === 'home' && <><p className="eyebrow">MAPLESTORY · SUNDAY EVENT</p><h1 className="section-title">이번 주 썬데이 메이플</h1><p className="section-lead">진행 중인 일요일 이벤트와 공식 공지를 확인하세요.</p></>}
+            {body}
+          </main>
         </div>
         <footer className="app-footer">
-          <div className="footer-glass-box glass-panel">
+          <div className="footer-glass-box">
             <span>매일 오전 10시(KST) 자동 갱신 · Data based on NEXON Open API</span>
             {checkedAt && <p className="footer-data-meta">마지막 동기화 (KST): {formatChecked(checkedAt)}</p>}
           </div>

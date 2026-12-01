@@ -23,17 +23,15 @@ function isIosNonStandalone(): boolean {
 }
 
 export function usePushNotification(showToast: (text: string) => void) {
-  const isSupported =
-    typeof window !== 'undefined' &&
-    'serviceWorker' in navigator &&
-    'PushManager' in window &&
-    'Notification' in window;
-
+  const [isSupported, setIsSupported] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (!isSupported) return;
+    const supported =
+      'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    setIsSupported(supported);
+    if (!supported) return;
     let active = true;
     navigator.serviceWorker
       .register('/sw.js')
@@ -47,7 +45,7 @@ export function usePushNotification(showToast: (text: string) => void) {
     return () => {
       active = false;
     };
-  }, [isSupported]);
+  }, []);
 
   const togglePush = useCallback(async () => {
     if (isIosNonStandalone()) {

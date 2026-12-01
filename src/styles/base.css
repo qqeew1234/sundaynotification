@@ -90,28 +90,22 @@ input {
 
 /* 공통 Glass UI 서페이스 */
 .glass-panel {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .glass-panel-strong {
-  background: var(--glass-bg-strong);
-  backdrop-filter: var(--glass-blur-heavy);
-  -webkit-backdrop-filter: var(--glass-blur-heavy);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-dropdown), var(--glass-highlight);
+  background: var(--color-bg-base);
+  border: 0;
+  box-shadow: none;
 }
 
 .glass-card {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow), var(--glass-highlight);
-  border-radius: var(--radius-card);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
   transition:
     transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.2s ease,
@@ -120,25 +114,21 @@ input {
 }
 
 .glass-card:hover {
-  background: var(--glass-bg-hover);
-  box-shadow: var(--glass-shadow-hover), var(--glass-highlight);
-  border-color: var(--glass-border-strong);
-  transform: translateY(-2px);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
 }
 
 .glass-card.is-selected {
-  background: var(--glass-bg-strong);
-  border-color: var(--brand-primary);
-  box-shadow: 0 12px 32px var(--brand-glow), var(--glass-highlight);
+  background: transparent;
+  box-shadow: inset 3px 0 var(--brand-primary);
 }
 
 .glass-pill {
-  background: var(--glass-bg-subtle);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--glass-highlight);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .glass-btn {
@@ -148,17 +138,15 @@ input {
   gap: 6px;
   min-height: 44px;
   padding: 0 14px;
-  border-radius: var(--radius-control);
-  background: var(--glass-btn-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-btn-border);
+  border-radius: 0;
+  background: transparent;
+  border: 0;
   color: var(--glass-btn-text);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
-  box-shadow: var(--glass-highlight);
+  box-shadow: none;
   transition:
     transform 0.12s ease,
     background-color 0.15s ease,
@@ -167,8 +155,7 @@ input {
 }
 
 .glass-btn:hover:not(:disabled) {
-  background: var(--glass-bg-hover);
-  border-color: var(--glass-border-strong);
+  background: var(--glass-badge-bg);
 }
 
 .glass-btn:active:not(:disabled) {
@@ -187,15 +174,15 @@ input {
   gap: 6px;
   min-height: 44px;
   padding: 0 16px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: var(--radius-control);
+  border: 0;
+  border-radius: 0;
   background: var(--brand-gradient);
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   text-decoration: none;
-  box-shadow: 0 6px 18px var(--brand-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: none;
   transition:
     transform 0.12s ease,
     filter 0.15s ease,
@@ -204,7 +191,7 @@ input {
 
 .glass-btn-primary:hover:not(:disabled) {
   filter: brightness(1.05);
-  box-shadow: 0 8px 24px var(--brand-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: none;
 }
 
 .glass-btn-primary:active:not(:disabled) {
@@ -222,11 +209,14 @@ input:focus-visible {
 /* backdrop-filter 미지원 브라우저 폴백 */
 @supports not (backdrop-filter: blur(1px)) {
   .glass-panel,
-  .glass-panel-strong,
   .glass-card,
   .glass-pill,
   .glass-btn {
-    background: var(--glass-bg-fallback);
+    background: transparent;
+  }
+
+  .glass-panel-strong {
+    background: var(--color-bg-base);
   }
 }
 

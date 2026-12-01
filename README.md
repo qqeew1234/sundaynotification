@@ -1,17 +1,19 @@
 # 일요일 요정 (sundaynotification)
 
-메이플스토리 이벤트 공지 중 `썬데이` / `일요일` 키워드가 포함된 진행 중 최신 이벤트를 보여주는 페이지입니다.
-Cloudflare Workers (정적 자산 + API + Cron + KV + Web Push) 위에서 동작하는 Vite + React + TypeScript 앱입니다.
+메이플스토리 `썬데이` 이벤트의 최신 공지와 수집된 이벤트 아카이브를 제공하는 페이지입니다.
+Cloudflare Workers (서버 렌더링 + API + Cron + KV + Web Push) 위에서 동작하는 Vite + React + TypeScript 앱입니다.
 
 ## 구조
 
 ```text
 worker/        Cloudflare Worker (/api/sunday-event, /api/push/*, scheduled) + KV/Web Push
-src/           React UI (Glass UI 디자인, DOMPurify 방어, 푸시 알림 토글)
+src/           React UI (보더리스 에디토리얼 디자인, DOMPurify 방어, 푸시 알림 토글)
 tests/         node:test 단위 테스트
 public/        sw.js, manifest.webmanifest, favicon, theme-init.js, _headers
 wrangler.jsonc Workers, KV, Cron, VAPID 공개 설정
 ```
+
+홈과 이벤트 아카이브(`/events`, `/events/:noticeId`)는 Worker가 첫 HTML을 서버 렌더링합니다. 수집된 이벤트 공지는 KV에 보관하고 25일 경과 시 넥슨 API에서 갱신하며, `/sitemap.xml`과 `/robots.txt`에서 검색 색인 경로를 제공합니다. API 데이터가 30일 이내 갱신되지 않으면 아카이브에서 제외됩니다.
 
 ## 자동 동기화 & Web Push 알림
 

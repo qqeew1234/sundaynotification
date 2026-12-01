@@ -214,3 +214,22 @@ export async function fetchSundayEvent(
     fetchedAt: now.toISOString(),
   };
 }
+
+export async function refreshSundayEventNotice(
+  notice: SundayEventNotice,
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<SundayEventNotice> {
+  const detail = await getJson<EventDetailResponse>(
+    fetchImpl,
+    `${API_BASE}/notice-event/detail?notice_id=${notice.noticeId}`,
+    apiKey
+  );
+  const contentsHtml = detail.contents ? sanitizeNoticeHtml(detail.contents) : DETAIL_FALLBACK;
+  return {
+    ...notice,
+    title: detail.title?.trim() || notice.title,
+    contentsHtml,
+    imageUrl: extractFirstImageUrl(contentsHtml) || notice.imageUrl,
+  };
+}

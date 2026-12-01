@@ -65,7 +65,7 @@ export function Header({
             <img src="/favicon.png" alt="" className="brand-mark-img" />
           </button>
           <div className="brand-text">
-            <h1 className="brand-title">일요일 요정</h1>
+            <p className="brand-title">일요일 요정</p>
             <p className="brand-subtitle">썬데이 메이플 알리미</p>
           </div>
 

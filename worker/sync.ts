@@ -5,6 +5,7 @@ import {
   shouldShowShowcase,
 } from './nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
+import { saveArchivedNotice } from './archive.ts';
 import { notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
 
@@ -30,6 +31,12 @@ export interface SyncState {
 export interface KvStore {
   get<T = unknown>(key: string, type: 'json'): Promise<T | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: { prefix?: string; cursor?: string }): Promise<{
+    keys: Array<{ name: string }>;
+    list_complete: boolean;
+    cursor?: string;
+  }>;
 }
 
 export type ScheduledSyncResult =
@@ -139,6 +146,9 @@ export async function syncSundayEventToKv(
   await kv.put(KV_CACHE_KEY, JSON.stringify(payload), {
     expirationTtl: KV_TTL_SECONDS,
   });
+  if (result.notice) {
+    await saveArchivedNotice(kv, result.notice, now);
+  }
 
   if (result.notice?.imageUrl && options?.vapid) {
     const pushTarget = options.pushKv ?? (isPushKvStore(kv) ? kv : null);
