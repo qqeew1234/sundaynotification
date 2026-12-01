@@ -9,6 +9,7 @@
 
 html {
   background-color: var(--color-bg-base);
+  background-image: var(--page-gradient);
   color: var(--color-text-default);
   scroll-behavior: smooth;
 }
@@ -33,6 +34,7 @@ body {
   overflow-wrap: break-word;
   letter-spacing: -0.012em;
   background-color: var(--color-bg-base);
+  background-image: var(--page-gradient);
   color: var(--color-text-default);
   overflow-x: hidden;
 }

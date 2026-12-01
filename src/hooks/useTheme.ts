@@ -29,6 +29,10 @@ export function useTheme() {
     if (!ready) return;
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.colorScheme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      'content',
+      theme === 'dark' ? '#141b3d' : '#8fb8e0'
+    );
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);
     } catch {

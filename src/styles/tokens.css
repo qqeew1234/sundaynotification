@@ -1,14 +1,14 @@
 /**
- * Glass UI 디자인 토큰 — 라이트 / 다크 테마 통합 시스템
+ * Morning Haze / Dusk Violet 테마 토큰
  */
 
 :root {
-  /* 브랜드 액센트 — 공식 아이콘(#FF8D28) 오렌지 톤 */
-  --brand-primary: #d95a00;
-  --brand-primary-strong: #c2410c;
-  --brand-secondary: #ff8d28;
-  --brand-gradient: linear-gradient(135deg, #ff8d28 0%, #ea580c 100%);
-  --brand-glow: rgba(255, 141, 40, 0.30);
+  /* Morning Haze: sky blue to warm ivory */
+  --brand-primary: #456b95;
+  --brand-primary-strong: #345778;
+  --brand-secondary: #8fb8e0;
+  --brand-gradient: linear-gradient(135deg, #8fb8e0 0%, #547da6 100%);
+  --brand-glow: rgba(69, 107, 149, 0.2);
 
   /* 텍스트 계층 (WCAG AA 이상 가독성 확보) */
   --color-text-strong: #0f172a;
@@ -19,10 +19,11 @@
   --color-text-inverse: #ffffff;
 
   /* 캔버스 & 앰비언트 배경 */
-  --color-bg-base: #fdf8f3;
-  --orb-1: rgba(255, 141, 40, 0.22);
-  --orb-2: rgba(251, 146, 60, 0.18);
-  --orb-3: rgba(253, 186, 116, 0.22);
+  --color-bg-base: #f7efe2;
+  --page-gradient: linear-gradient(180deg, #8fb8e0 0%, #bfd6ec 33%, #e8eef3 67%, #f7efe2 100%);
+  --orb-1: rgba(143, 184, 224, 0.22);
+  --orb-2: rgba(191, 214, 236, 0.18);
+  --orb-3: rgba(232, 238, 243, 0.22);
 
   /* 글라스 표면 */
   --glass-bg: rgba(255, 255, 255, 0.64);
@@ -34,23 +35,23 @@
   /* 글라스 테두리 & 상단 스페큘러 하이라이트 */
   --glass-border: rgba(255, 255, 255, 0.72);
   --glass-border-subtle: rgba(15, 23, 42, 0.08);
-  --glass-border-strong: rgba(255, 141, 40, 0.48);
+  --glass-border-strong: rgba(69, 107, 149, 0.42);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 
   /* 블러 & 그림자 */
   --glass-blur: blur(18px) saturate(165%);
   --glass-blur-heavy: blur(26px) saturate(180%);
   --glass-shadow: 0 8px 32px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --glass-shadow-hover: 0 14px 36px rgba(234, 88, 12, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --glass-shadow-hover: 0 14px 36px rgba(69, 107, 149, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
   --glass-shadow-dropdown: 0 16px 40px rgba(15, 23, 42, 0.14);
   --glass-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.22);
 
   /* 인풋 & 배지 */
   --glass-input-bg: rgba(255, 255, 255, 0.56);
   --glass-input-border: rgba(15, 23, 42, 0.1);
-  --glass-badge-bg: rgba(255, 141, 40, 0.13);
-  --glass-badge-border: rgba(255, 141, 40, 0.30);
-  --glass-badge-text: #c2410c;
+  --glass-badge-bg: rgba(143, 184, 224, 0.18);
+  --glass-badge-border: rgba(69, 107, 149, 0.26);
+  --glass-badge-text: #345778;
 
   --glass-dist-bg: rgba(2, 132, 199, 0.1);
   --glass-dist-text: #0369a1;
@@ -84,11 +85,12 @@
 }
 
 :root[data-theme="dark"] {
-  --brand-primary: #8b82ff;
-  --brand-primary-strong: #6155f5;
-  --brand-secondary: #818cf8;
-  --brand-gradient: linear-gradient(135deg, #7469ff 0%, #6155f5 100%);
-  --brand-glow: rgba(97, 85, 245, 0.38);
+  /* Dusk Violet: midnight indigo through violet to coral */
+  --brand-primary: #f0a0ad;
+  --brand-primary-strong: #e58a86;
+  --brand-secondary: #bd78b2;
+  --brand-gradient: linear-gradient(135deg, #8c4f8e 0%, #e58a86 100%);
+  --brand-glow: rgba(229, 138, 134, 0.28);
 
   --color-text-strong: #f8fafc;
   --color-text-default: #e2e8f0;
@@ -97,10 +99,11 @@
   --color-text-disabled: #475569;
   --color-text-inverse: #0f172a;
 
-  --color-bg-base: #090b16;
-  --orb-1: rgba(97, 85, 245, 0.28);
-  --orb-2: rgba(129, 140, 248, 0.20);
-  --orb-3: rgba(56, 189, 248, 0.14);
+  --color-bg-base: #141b3d;
+  --page-gradient: linear-gradient(180deg, #141b3d 0%, #3d2c6b 33%, #8c4f8e 67%, #e58a86 100%);
+  --orb-1: rgba(20, 27, 61, 0.28);
+  --orb-2: rgba(61, 44, 107, 0.2);
+  --orb-3: rgba(140, 79, 142, 0.14);
 
   --glass-bg: rgba(17, 25, 40, 0.62);
   --glass-bg-strong: rgba(17, 25, 40, 0.84);
@@ -110,19 +113,19 @@
 
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-border-subtle: rgba(255, 255, 255, 0.08);
-  --glass-border-strong: rgba(139, 130, 255, 0.52);
+  --glass-border-strong: rgba(229, 138, 134, 0.52);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 
   --glass-shadow: 0 10px 36px rgba(0, 0, 0, 0.38), 0 1px 2px rgba(0, 0, 0, 0.24);
-  --glass-shadow-hover: 0 16px 40px rgba(97, 85, 245, 0.24), 0 4px 12px rgba(0, 0, 0, 0.44);
+  --glass-shadow-hover: 0 16px 40px rgba(229, 138, 134, 0.2), 0 4px 12px rgba(0, 0, 0, 0.44);
   --glass-shadow-dropdown: 0 18px 44px rgba(0, 0, 0, 0.56);
   --glass-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
 
   --glass-input-bg: rgba(15, 23, 42, 0.58);
   --glass-input-border: rgba(255, 255, 255, 0.12);
-  --glass-badge-bg: rgba(97, 85, 245, 0.20);
-  --glass-badge-border: rgba(139, 130, 255, 0.36);
-  --glass-badge-text: #c4bfff;
+  --glass-badge-bg: rgba(229, 138, 134, 0.18);
+  --glass-badge-border: rgba(229, 138, 134, 0.34);
+  --glass-badge-text: #fff2f1;
 
   --glass-dist-bg: rgba(56, 189, 248, 0.14);
   --glass-dist-text: #7dd3fc;
