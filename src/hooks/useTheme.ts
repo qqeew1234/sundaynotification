@@ -3,10 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 export type Theme = 'light' | 'dark';
 const STORAGE_KEY = 'sn_theme';
 
-function getInitialTheme(): Theme {
-  return 'light';
-}
-
 function readSavedTheme(): Theme | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -19,18 +15,18 @@ function readSavedTheme(): Theme | null {
 }
 
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [theme, setTheme] = useState<Theme>('light');
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const saved = readSavedTheme();
-    if (saved && saved !== theme) {
-      setTheme(saved);
-      return;
-    }
-    if (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches && theme !== 'dark') {
-      setTheme('dark');
-      return;
-    }
+    const preferred = readSavedTheme() ??
+      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    setTheme(preferred);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.colorScheme = theme;
     try {
@@ -38,7 +34,7 @@ export function useTheme() {
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [ready, theme]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));

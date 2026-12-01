@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { BellIcon, BellRingIcon, CloseIcon, MoonIcon, RefreshIcon, SunIcon } from './icons.tsx';
+import { BellIcon, BellRingIcon, CloseIcon, MoonIcon, SunIcon } from './icons.tsx';
 
 const SECRET_MESSAGES = ['♥유진님 사랑해♥', '♥정말루 사랑해♥', '♥세상에서 제일 사랑해♥'];
 
 interface HeaderProps {
   isDark: boolean;
   onToggleTheme: () => void;
-  onRefresh: () => void;
-  isRefreshing: boolean;
   isPushSupported: boolean;
   isPushSubscribed: boolean;
   isPushLoading: boolean;
@@ -17,8 +15,6 @@ interface HeaderProps {
 export function Header({
   isDark,
   onToggleTheme,
-  onRefresh,
-  isRefreshing,
   isPushSupported,
   isPushSubscribed,
   isPushLoading,
@@ -103,18 +99,6 @@ export function Header({
               {isPushSubscribed ? <BellRingIcon size={19} /> : <BellIcon size={19} />}
             </button>
           )}
-          <button
-            type="button"
-            className="glass-btn theme-toggle-btn"
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            aria-label="새로고침"
-            title="새로고침"
-          >
-            <span className={isRefreshing ? 'is-spinning' : undefined}>
-              <RefreshIcon size={19} />
-            </span>
-          </button>
           <button
             type="button"
             className="glass-btn theme-toggle-btn"

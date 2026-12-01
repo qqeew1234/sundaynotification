@@ -57,7 +57,7 @@ export default function App({ initialPage }: AppProps = {}) {
   }, [initialPage, load]);
 
   const retry = (
-    <button type="button" className="glass-btn" onClick={() => void load(true)}>
+    <button type="button" className="glass-btn" onClick={() => void load(true)} disabled={refreshing}>
       <RefreshIcon size={16} />
       다시 시도
     </button>
@@ -180,11 +180,6 @@ export default function App({ initialPage }: AppProps = {}) {
           <Header
             isDark={isDark}
             onToggleTheme={toggleTheme}
-            onRefresh={() => {
-              if (initialPage?.kind === 'home' || !initialPage) void load(true);
-              else window.location.reload();
-            }}
-            isRefreshing={refreshing && (initialPage?.kind === 'home' || !initialPage)}
             isPushSupported={push.isSupported}
             isPushSubscribed={push.isSubscribed}
             isPushLoading={push.isLoading}
