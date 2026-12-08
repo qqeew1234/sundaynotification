@@ -17,7 +17,13 @@ logs
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
-.gradle
-.kotlin
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.secret
+coverage
+.tmp
 .ai/
 .junie/

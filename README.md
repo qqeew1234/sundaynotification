@@ -29,9 +29,14 @@ cp .dev.vars.example .dev.vars   # NEXON_API_KEY 및 VAPID 키 입력 (git에 �
 npm run dev
 ```
 
-## 시크릿 설정 (운영)
+## 시크릿 및 환경 변수 (운영)
 
-API 키와 VAPID 개인키는 코드에 두지 않고 Cloudflare 시크릿으로만 관리합니다.
+API 키와 VAPID 개인키는 코드에 두지 않고 GitHub Repository Secrets로 관리하며, 배포 시 GitHub Actions(`.github/workflows/deploy.yml`)가 Cloudflare Worker에 자동 동기화합니다.
+
+- **GitHub Secrets**: `CLOUDFLARE_API_TOKEN`, `NEXON_API_KEY`, `VAPID_PRIVATE_KEY`
+- **GitHub Variables**: `CLOUDFLARE_ACCOUNT_ID`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`
+
+수동으로 Worker 시크릿을 등록해야 할 경우:
 
 ```bash
 npx wrangler login
@@ -39,7 +44,11 @@ npx wrangler secret put NEXON_API_KEY
 npx wrangler secret put VAPID_PRIVATE_KEY
 ```
 
-## 검증 / 배포
+## 검증 / 배포 (CI/CD)
+
+`main` 브랜치 푸시 또는 `workflow_dispatch` 실행 시 `.github/workflows/deploy.yml`이 타입체크·단위 테스트·프로덕션 빌드를 검증한 뒤 Cloudflare Workers로 자동 배포합니다. Worker Cron 트리거(`wrangler.jsonc`의 `triggers.crons`)도 배포 시 함께 반영됩니다.
+
+로컬 검증 및 수동 배포 명령어:
 
 ```bash
 npm run cf:types
