@@ -51,7 +51,7 @@ export function EventCard({ notice, showShowcase, showcase, onCopy, headingLevel
       )}
       {showShowcase && <ShowcaseBanner showcase={showcase} />}
       <hr className="event-divider" />
-      <section
+      <div
         className="event-content"
         dangerouslySetInnerHTML={{ __html: sanitizedContents }}
       />

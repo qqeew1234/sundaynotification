@@ -58,7 +58,7 @@ export function Header({
             aria-expanded={open}
             onClick={toggleSecret}
           >
-            <img src="/favicon.png" alt="" className="brand-mark-img" />
+            <img src="/favicon.png" alt="" className="brand-mark-img" width={44} height={44} />
           </button>
           <div className="brand-text">
             <p className="brand-title">일요일 요정</p>
