@@ -430,8 +430,8 @@
 }
 
 .brand-mark {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   padding: 2px;
   border: 0;
   border-radius: 0;
@@ -625,7 +625,7 @@
   text-decoration: none;
 }
 
-.archive-item a:hover h3 {
+.archive-item a:hover h2 {
   color: var(--brand-primary);
 }
 
@@ -635,7 +635,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.archive-item h3 {
+.archive-item h2 {
   margin: 5px 0 8px;
   color: var(--color-text-strong);
   font-size: 19px;
@@ -681,8 +681,8 @@
   }
 
   .header-actions .glass-btn {
-    width: 38px;
-    min-height: 40px;
+    width: 44px;
+    min-height: 44px;
   }
 
   .event-panel {

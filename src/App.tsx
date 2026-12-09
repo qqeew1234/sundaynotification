@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatKstDateTime } from '../worker/nexon.ts';
 import type { SundayEventApiResponse } from '../worker/nexon.ts';
 import type { InitialPage } from './page-types.ts';
 import { AmbientBackground } from './components/AmbientBackground.tsx';
@@ -19,12 +20,6 @@ export interface AppProps {
   initialPage?: InitialPage;
 }
 
-function formatChecked(iso: string): string {
-  const kst = new Date(Date.parse(iso) + 9 * 60 * 60 * 1000);
-  const p = (v: number) => String(v).padStart(2, '0');
-  return `${kst.getUTCFullYear()}-${p(kst.getUTCMonth() + 1)}-${p(kst.getUTCDate())} ${p(kst.getUTCHours())}:${p(kst.getUTCMinutes())}`;
-}
-
 export default function App({ initialPage }: AppProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const { message, showToast } = useToast();
@@ -39,7 +34,14 @@ export default function App({ initialPage }: AppProps = {}) {
       setRefreshing(true);
       try {
         const res = await fetch('/api/sunday-event', manual ? { cache: 'no-store' } : undefined);
-        const data = (await res.json()) as SundayEventApiResponse;
+        const raw: unknown = await res.json();
+        if (
+          !raw || typeof raw !== 'object' ||
+          !('status' in raw) || !('fetchedAt' in raw) || !('notice' in raw)
+        ) {
+          throw new Error('invalid_response_shape');
+        }
+        const data = raw as SundayEventApiResponse;
         setState({ kind: 'done', data });
         if (manual) showToast('최신 정보를 확인했어요');
       } catch {
@@ -86,7 +88,7 @@ export default function App({ initialPage }: AppProps = {}) {
               <li className="archive-item" key={event.noticeId}>
                 <a href={`/events/${event.noticeId}`}>
                   <span className="archive-period">{event.startAt} — {event.endAt}</span>
-                  <h3>{event.title}</h3>
+                  <h2>{event.title}</h2>
                   <span className="archive-link-label">이벤트 내용 보기 <span aria-hidden="true">↗</span></span>
                 </a>
               </li>
@@ -125,8 +127,8 @@ export default function App({ initialPage }: AppProps = {}) {
     );
   } else if (state.kind === 'loading') {
     body = (
-      <section className="state-card glass-card">
-        <div className="loading-spinner" />
+      <section className="state-card glass-card" role="status">
+        <div className="loading-spinner" aria-hidden="true" />
         <p className="state-desc">이벤트를 불러오는 중...</p>
       </section>
     );
@@ -197,7 +199,7 @@ export default function App({ initialPage }: AppProps = {}) {
         <footer className="app-footer">
           <div className="footer-glass-box">
             <span>매일 오전 10시(KST) 자동 갱신 · Data based on NEXON Open API</span>
-            {checkedAt && <p className="footer-data-meta">마지막 동기화 (KST): {formatChecked(checkedAt)}</p>}
+            {checkedAt && <p className="footer-data-meta">마지막 동기화 (KST): {formatKstDateTime(checkedAt)}</p>}
           </div>
         </footer>
       </div>
