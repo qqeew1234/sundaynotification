@@ -142,6 +142,24 @@ test('강화된 HTML sanitize', () => {
   assert.ok(!out.includes('onerror'));
   assert.ok(!out.includes('onload'));
   assert.ok(!out.includes('javascript:'));
+
+  const out2 = sanitizeNoticeHtml(
+    '<img src="https://a/b.png" srcset="javascript:alert(1) 1x"><p style="width: expression(alert(1))">x</p><p style="color: red">y</p><a ping="https://evil.test/track" href="https://ok.test">l</a>'
+  );
+  assert.ok(!out2.includes('srcset="javascript:'));
+  assert.ok(!out2.includes('expression('));
+  assert.ok(out2.includes('style="color: red"'));
+  assert.ok(!out2.includes('ping='));
+  assert.ok(out2.includes('href="https://ok.test"'));
+});
+
+test('본문 이미지 로딩 정책: 첫 이미지 fetchpriority, 이후 lazy + decoding', () => {
+  const out = sanitizeNoticeHtml(
+    '<img src="https://a/1.png"><img src="https://a/2.png" loading="eager"><img src="https://a/3.png">'
+  );
+  assert.ok(out.includes('<img src="https://a/1.png" fetchpriority="high" decoding="async">'));
+  assert.ok(out.includes('<img src="https://a/2.png" loading="eager" decoding="async">'));
+  assert.ok(out.includes('<img src="https://a/3.png" loading="lazy" decoding="async">'));
 });
 
 test('fetchSundayEvent: 본문 이미지 추출 및 썸네일 폴백', async () => {
@@ -244,6 +262,32 @@ test('notifySubscribersIfNewImage: 암호화 푸시 발송, 중복 방지 및 41
   const r2 = await notifySubscribersIfNewImage(kv, vapid, activeNotice, now, pushFetch);
   assert.deepEqual(r2, { action: 'skipped_already_notified', sent: 0, failed: 0, removed: 0 });
   assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
+});
+
+test('notifySubscribersIfNewImage: 발송 fetch 타임아웃 시 failed 로 집계하고 멈추지 않음', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  const hangingFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  }) as typeof fetch;
+
+  const activeNotice: SundayEventNotice = {
+    noticeId: 3,
+    title: '[썬데이 메이플] 타임아웃 테스트',
+    url: 'https://example.com/3',
+    imageUrl: 'https://cdn.example.com/sunday-3.png',
+    startAt: '2026-05-24 00:00',
+    endAt: '2026-05-26 00:00',
+    dateEventEnd: '2026-05-26T00:00:00+09:00',
+    contentsHtml: '<img src="https://cdn.example.com/sunday-3.png">',
+  };
+
+  const result = await notifySubscribersIfNewImage(kv, vapid, activeNotice, now, hangingFetch, 20);
+  assert.deepEqual(result, { action: 'dispatched', sent: 0, failed: 1, removed: 0 });
 });
 
 test('runScheduledSync: 상세 이미지 조회 실패 시 1분 후 재시도 후 즉시 푸시 발송', async () => {

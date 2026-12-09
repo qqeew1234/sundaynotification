@@ -61,10 +61,22 @@ function isPushKvStore(kv: KvStore): kv is PushKvStore {
   return typeof candidate.delete === 'function' && typeof candidate.list === 'function';
 }
 
+function isValidCachedNotice(notice: unknown): boolean {
+  if (notice === null) return true;
+  if (!notice || typeof notice !== 'object') return false;
+  const record = notice as Partial<SundayEventNotice>;
+  return (
+    typeof record.noticeId === 'number' &&
+    typeof record.title === 'string' &&
+    typeof record.contentsHtml === 'string' &&
+    typeof record.dateEventEnd === 'string'
+  );
+}
+
 export async function readCachedSundayEvent(kv: KvStore): Promise<CachedSundayEvent | null> {
   try {
     const cached = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
-    if (cached && typeof cached.fetchedAt === 'string') {
+    if (cached && typeof cached.fetchedAt === 'string' && isValidCachedNotice(cached.notice)) {
       return cached;
     }
     return null;

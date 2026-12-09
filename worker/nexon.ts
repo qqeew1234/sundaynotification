@@ -120,7 +120,7 @@ function isDangerousUriScheme(raw: string): boolean {
 }
 
 export function sanitizeNoticeHtml(html: string): string {
-  return html
+  const sanitized = html
     .replace(
       /<(script|style|iframe|object|embed|form|svg|math|template|noscript|applet)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       ''
@@ -132,9 +132,10 @@ export function sanitizeNoticeHtml(html: string): string {
     .replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(
-      /\b(href|src|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      /\b(href|src|action|formaction|xlink:href|srcset|ping|poster|background|cite|dynsrc|lowsrc)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
       (_match, attr: string, dq: string | undefined, sq: string | undefined, uq: string | undefined) => {
         const val = dq ?? sq ?? uq ?? '';
+        if (attr.toLowerCase() === 'ping') return '';
         if (isDangerousUriScheme(val)) {
           return `${attr}="#"`;
         }
@@ -142,7 +143,37 @@ export function sanitizeNoticeHtml(html: string): string {
         if (sq !== undefined) return `${attr}='${sq}'`;
         return `${attr}=${val}`;
       }
+    )
+    .replace(
+      /\s+style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (match, dq: string | undefined, sq: string | undefined, uq: string | undefined) => {
+        const val = dq ?? sq ?? uq ?? '';
+        const compact = val.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+        if (
+          compact.includes('javascript:') ||
+          compact.includes('vbscript:') ||
+          compact.includes('expression(') ||
+          /url\(['"]?data:text\/html/.test(compact)
+        ) {
+          return '';
+        }
+        return match;
+      }
     );
+
+  // 본문 이미지 성능 정책: 첫 이미지는 LCP 후보로 우선 로드, 나머지는 lazy 로딩
+  let imgIndex = 0;
+  return sanitized.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+    let extra = '';
+    if (imgIndex === 0) {
+      if (!/\bfetchpriority\s*=/i.test(attrs)) extra += ' fetchpriority="high"';
+    } else if (!/\bloading\s*=/i.test(attrs)) {
+      extra += ' loading="lazy"';
+    }
+    if (!/\bdecoding\s*=/i.test(attrs)) extra += ' decoding="async"';
+    imgIndex++;
+    return extra ? `<img${attrs}${extra}>` : match;
+  });
 }
 
 async function getJson<T>(fetchImpl: typeof fetch, url: string, apiKey: string): Promise<T> {

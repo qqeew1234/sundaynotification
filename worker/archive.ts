@@ -66,14 +66,19 @@ export async function listArchivedNotices(
   let cursor: string | undefined;
   do {
     const page = await kv.list({ prefix: ARCHIVE_PREFIX, cursor });
-    for (const key of page.keys) {
-      const record = await kv.get<ArchivedSundayEvent>(key.name, 'json');
-      if (!record || !record.notice || !record.refreshedAt) continue;
-      if (now.getTime() - Date.parse(record.refreshedAt) > ARCHIVE_MAX_AGE_MS) {
-        await kv.delete(key.name);
-        continue;
-      }
-      records.push(record);
+    const pageRecords = await Promise.all(
+      page.keys.map(async (key) => {
+        const record = await kv.get<ArchivedSundayEvent>(key.name, 'json');
+        if (!record || !record.notice || !record.refreshedAt) return null;
+        if (now.getTime() - Date.parse(record.refreshedAt) > ARCHIVE_MAX_AGE_MS) {
+          await kv.delete(key.name);
+          return null;
+        }
+        return record;
+      })
+    );
+    for (const record of pageRecords) {
+      if (record) records.push(record);
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);

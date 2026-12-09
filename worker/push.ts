@@ -1,10 +1,12 @@
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import type { SundayEventNotice } from './nexon.ts';
+import { SITE_ORIGIN } from './seo.ts';
 
 export const PUSH_SUB_PREFIX = 'push:sub:';
 export const KV_LAST_NOTIFIED_KEY = 'sunday:push:last-notified:v1';
 export const PUSH_SUB_TTL_SECONDS = 60 * 60 * 24 * 365;
 export const BATCH_SIZE = 20;
+export const PUSH_FETCH_TIMEOUT_MS = 10_000;
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]{16,200}$/;
 
@@ -147,7 +149,8 @@ export async function notifySubscribersIfNewImage(
   vapid: VapidConfig | null,
   notice: SundayEventNotice | null,
   now: Date = new Date(),
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  fetchTimeoutMs: number = PUSH_FETCH_TIMEOUT_MS
 ): Promise<PushDispatchResult> {
   if (!notice || !notice.imageUrl) {
     return { action: 'skipped_no_image', sent: 0, failed: 0, removed: 0 };
@@ -168,9 +171,9 @@ export async function notifySubscribersIfNewImage(
     title: '일요일 요정 · 썬데이 메이플',
     body: `${notice.title} (${notice.startAt} ~ ${notice.endAt})`,
     image: notice.imageUrl,
-    icon: 'https://sundaynotification.yunyun.page/favicon.png',
-    badge: 'https://sundaynotification.yunyun.page/favicon.png',
-    url: 'https://sundaynotification.yunyun.page/',
+    icon: `${SITE_ORIGIN}/favicon.png`,
+    badge: `${SITE_ORIGIN}/favicon.png`,
+    url: `${SITE_ORIGIN}/`,
     noticeUrl: notice.url,
     tag: `sunday-maple-${notice.noticeId}`,
   };
@@ -203,11 +206,19 @@ export async function notifySubscribersIfNewImage(
             vapid
           );
 
-          const res = await fetchImpl(sub.endpoint, {
-            method: built.method,
-            headers: built.headers,
-            body: built.body,
-          });
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), fetchTimeoutMs);
+          let res: Response;
+          try {
+            res = await fetchImpl(sub.endpoint, {
+              method: built.method,
+              headers: built.headers,
+              body: built.body,
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(timer);
+          }
 
           if (res.status === 404 || res.status === 410) {
             await kv.delete(key);

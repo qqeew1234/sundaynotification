@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { createHandler } from '../worker/handler.ts';
+import type { WorkerEnv } from '../worker/handler.ts';
+import {
+  ARCHIVE_PREFIX,
+  getArchivedNotice,
+  listArchivedNotices,
+  refreshDueArchivedNotices,
+  saveArchivedNotice,
+} from '../worker/archive.ts';
+import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
+import { CSP_POLICY } from '../worker/security.ts';
+import { applyMeta } from '../worker/seo.ts';
+import { KV_CACHE_KEY, readCachedSundayEvent } from '../worker/sync.ts';
+import type { SundayEventNotice } from '../worker/nexon.ts';
+import type { InitialPage } from '../src/page-types.ts';
+
+const now = new Date('2026-05-25T01:00:00+09:00');
+const day = 24 * 60 * 60 * 1000;
+
+function createMockKv(initial: Record<string, unknown> = {}): ArchiveKv {
+  const map = new Map<string, string>(
+    Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)])
+  );
+  return {
+    async get<T>(key: string): Promise<T | null> {
+      const raw = map.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    },
+    async put(key: string, value: string): Promise<void> {
+      map.set(key, value);
+    },
+    async delete(key: string): Promise<void> {
+      map.delete(key);
+    },
+    async list(options?: { prefix?: string; cursor?: string }) {
+      const prefix = options?.prefix ?? '';
+      const keys = Array.from(map.keys())
+        .filter((k) => k.startsWith(prefix))
+        .sort()
+        .map((name) => ({ name }));
+      return { keys, list_complete: true };
+    },
+  };
+}
+
+function sampleNotice(id = 1421, title = '[썬데이 메이플] 테스트'): SundayEventNotice {
+  return {
+    noticeId: id,
+    title,
+    url: 'https://maplestory.nexon.com/News/Event/1421',
+    imageUrl: 'https://cdn.example.com/sunday.png',
+    startAt: '2026-05-24 10:00',
+    endAt: '2026-05-24 23:59',
+    dateEventEnd: '2026-05-24T23:59:00+09:00',
+    contentsHtml: '<p>공지 내용</p><img src="https://cdn.example.com/sunday.png">',
+  };
+}
+
+const SHELL = [
+  '<!doctype html><html lang="ko"><head>',
+  '<title>기본 제목</title>',
+  '<meta name="description" content="기본 설명" />',
+  '<link rel="canonical" href="https://sundaynotification.yunyun.page/" />',
+  '<meta property="og:url" content="https://sundaynotification.yunyun.page/" />',
+  '<meta property="og:title" content="기본 제목" />',
+  '<meta property="og:description" content="기본 설명" />',
+  '<meta property="og:image" content="https://sundaynotification.yunyun.page/favicon.png" />',
+  '<meta name="twitter:card" content="summary" />',
+  '<meta name="twitter:title" content="기본 제목" />',
+  '<meta name="twitter:description" content="기본 설명" />',
+  '<meta name="twitter:image" content="https://sundaynotification.yunyun.page/favicon.png" />',
+  '</head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+].join('');
+
+// 실제 index.ts 의 렌더러와 동일한 메타/초기데이터 주입을 흉내낸 스텁 (React SSR 본문은 kind 마커로 대체)
+function stubRenderPage(_request: Request, _env: WorkerEnv, page: InitialPage, status = 200): Promise<Response> {
+  const initialJson = JSON.stringify(page).replace(/</g, '\\u003c').replace(/&/g, '\\u0026');
+  const body = applyMeta(SHELL, page).replace(
+    '<div id="root"></div>',
+    `<div id="root" data-server-rendered="true" data-page-kind="${page.kind}"></div>`
+  ).replace('</body>', `<script type="application/json" id="initial-page">${initialJson}</script></body>`);
+  return Promise.resolve(new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+}
+
+function createEnv(kv: ArchiveKv, extra: Record<string, string> = {}): WorkerEnv {
+  return {
+    SUNDAY_KV: kv,
+    ASSETS: {
+      fetch: async () => new Response(SHELL, { headers: { 'Content-Type': 'text/html' } }),
+    },
+    ...extra,
+  };
+}
+
+function createApp(kv: ArchiveKv, extra: Record<string, string> = {}) {
+  const handler = createHandler({ renderPage: stubRenderPage });
+  const env = createEnv(kv, extra);
+  return (path: string, init?: RequestInit) =>
+    handler.fetch(new Request(`https://sundaynotification.yunyun.page${path}`, init), env);
+}
+
+const ORIGIN = { Origin: 'https://sundaynotification.yunyun.page' };
+
+// ---------- archive.ts ----------
+
+test('saveArchivedNotice: 더 오래된 fetchedAt 은 기존 레코드를 덮어쓰지 않음', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(1, '최신 제목'), now);
+  await saveArchivedNotice(kv, sampleNotice(1, '구 제목'), new Date(now.getTime() - day));
+  const record = await getArchivedNotice(kv, 1, now);
+  assert.equal(record?.notice.title, '최신 제목');
+});
+
+test('listArchivedNotices: 30일 초과 레코드 삭제 및 제외, 최신 종료일 순 정렬', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(1), new Date(now.getTime() - 31 * day));
+  await saveArchivedNotice(kv, { ...sampleNotice(2), dateEventEnd: '2026-05-20T23:59:00+09:00' }, new Date(now.getTime() - 2 * day));
+  await saveArchivedNotice(kv, { ...sampleNotice(3), dateEventEnd: '2026-05-24T23:59:00+09:00' }, new Date(now.getTime() - day));
+
+  const records = await listArchivedNotices(kv, now);
+  assert.deepEqual(records.map((r) => r.notice.noticeId), [3, 2]);
+  assert.equal(await kv.get(`${ARCHIVE_PREFIX}1`, 'json'), null);
+  assert.equal(await getArchivedNotice(kv, 1, now), null);
+});
+
+test('refreshDueArchivedNotices: 신선한 레코드는 Nexon 재조회 없이 유지', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(5), now);
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls++;
+    return Response.json({ contents: '<p>갱신</p>' });
+  }) as typeof fetch;
+  await refreshDueArchivedNotices(kv, 'k', now, fetchImpl);
+  assert.equal(calls, 0);
+});
+
+test('refreshDueArchivedNotices: 25일 경과 레코드 상세 갱신 및 refreshedAt 전진', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(6, '구 제목'), new Date(now.getTime() - 26 * day));
+  const fetchImpl = (async () =>
+    Response.json({ title: '신 제목', contents: '<p>새 내용</p><img src="https://cdn.example.com/new.png">' })) as typeof fetch;
+  await refreshDueArchivedNotices(kv, 'k', now, fetchImpl);
+  const record = await kv.get<ArchivedSundayEvent>(`${ARCHIVE_PREFIX}6`, 'json');
+  assert.equal(record?.notice.title, '신 제목');
+  assert.equal(record?.notice.imageUrl, 'https://cdn.example.com/new.png');
+  assert.equal(record?.refreshedAt, now.toISOString());
+});
+
+// ---------- sync.ts 캐시 스키마 ----------
+
+test('readCachedSundayEvent: 형식이 깨진 캐시 공지는 null 반환(재동기화 유도)', async () => {
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: now.toISOString(), notice: { noticeId: 'bad', title: 1 } },
+  });
+  assert.equal(await readCachedSundayEvent(kv), null);
+
+  const good = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: now.toISOString(), notice: sampleNotice(7) },
+  });
+  assert.equal((await readCachedSundayEvent(good))?.notice?.noticeId, 7);
+});
+
+// ---------- seo.ts ----------
+
+test('applyMeta: 이벤트 페이지 og/twitter 메타 교체 및 not-found noindex/canonical 제거', () => {
+  const eventHtml = applyMeta(SHELL, { kind: 'event', event: sampleNotice(1421, '특별 이벤트'), refreshedAt: now.toISOString() });
+  assert.match(eventHtml, /<title>특별 이벤트 \| 일요일 요정<\/title>/);
+  assert.match(eventHtml, /rel="canonical" href="https:\/\/sundaynotification\.yunyun\.page\/events\/1421"/);
+  assert.match(eventHtml, /property="og:image" content="https:\/\/cdn\.example\.com\/sunday\.png"/);
+  assert.match(eventHtml, /name="twitter:title" content="특별 이벤트 \| 일요일 요정"/);
+
+  const notFound = applyMeta(SHELL, { kind: 'not-found' });
+  assert.doesNotMatch(notFound, /rel="canonical"/);
+  assert.match(notFound, /name="robots" content="noindex,follow"/);
+});
+
+// ---------- worker 엔드포인트 / SSR 라우팅 ----------
+
+test('GET /api/health: 200 + 보안 헤더(CSP) 포함', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/api/health');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Security-Policy'), CSP_POLICY);
+  assert.deepEqual(await res.json(), { status: 'ok', service: 'sundaynotification' });
+});
+
+test('public/_headers 의 CSP 가 worker CSP_POLICY 와 일치', async () => {
+  const headers = await readFile(new URL('../public/_headers', import.meta.url), 'utf8');
+  const match = /Content-Security-Policy:\s*(.+)/.exec(headers);
+  assert.ok(match, '_headers 에 CSP 가 있어야 함');
+  assert.equal(match[1]?.trim(), CSP_POLICY);
+  assert.match(headers, /\/sw\.js[\s\S]*?Cache-Control:\s*no-cache/);
+});
+
+test('알 수 없는 /api 경로: 404, 잘못된 메서드: 405 + Allow', async () => {
+  const fetchApp = createApp(createMockKv());
+  assert.equal((await fetchApp('/api/nope')).status, 404);
+
+  const notAllowed = await fetchApp('/api/sunday-event', { method: 'POST' });
+  assert.equal(notAllowed.status, 405);
+  assert.equal(notAllowed.headers.get('Allow'), 'GET');
+
+  const head = await fetchApp('/api/health', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+});
+
+test('GET /api/sunday-event: 캐시 없음 + API 키 없음 → 503 unconfigured', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/api/sunday-event');
+  assert.equal(res.status, 503);
+  const body = (await res.json()) as { status: string };
+  assert.equal(body.status, 'unconfigured');
+});
+
+test('GET /api/push/vapid-public-key: 키 유무에 따른 200/503', async () => {
+  const kv = createMockKv();
+  const ok = await createApp(kv, { VAPID_PUBLIC_KEY: 'test-public-key' })('/api/push/vapid-public-key');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { publicKey: 'test-public-key' });
+
+  const missing = await createApp(kv)('/api/push/vapid-public-key');
+  assert.equal(missing.status, 503);
+});
+
+test('POST /api/push/subscribe: Origin 없음 403, 잘못된 본문 400, 정상 201', async () => {
+  const fetchApp = createApp(createMockKv());
+  const validBody = JSON.stringify({
+    endpoint: 'https://fcm.googleapis.com/fcm/send/example-token-123456',
+    keys: {
+      p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+      auth: 'tBHItJI5svbpez7KI4CCXg',
+    },
+  });
+
+  const noOrigin = await fetchApp('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: validBody,
+  });
+  assert.equal(noOrigin.status, 403);
+
+  const invalid = await fetchApp('/api/push/subscribe', {
+    method: 'POST',
+    headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+    body: '{"endpoint":"http://x"}',
+  });
+  assert.equal(invalid.status, 400);
+
+  const ok = await fetchApp('/api/push/subscribe', {
+    method: 'POST',
+    headers: { ...ORIGIN, 'Content-Type': 'application/json' },
+    body: validBody,
+  });
+  assert.equal(ok.status, 201);
+});
+
+test('GET /robots.txt 와 /sitemap.xml: 아카이브 이벤트 URL 포함', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(1421), new Date());
+  const fetchApp = createApp(kv);
+
+  const robots = await fetchApp('/robots.txt');
+  assert.equal(robots.status, 200);
+  assert.match(await robots.text(), /Sitemap: https:\/\/sundaynotification\.yunyun\.page\/sitemap\.xml/);
+
+  const sitemap = await fetchApp('/sitemap.xml');
+  assert.equal(sitemap.status, 200);
+  assert.match(await sitemap.text(), /https:\/\/sundaynotification\.yunyun\.page\/events\/1421/);
+});
+
+test('GET /events/없는ID: 404 SSR + noindex + canonical 제거', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/events/99999');
+  assert.equal(res.status, 404);
+  const html = await res.text();
+  assert.match(html, /data-page-kind="not-found"/);
+  assert.match(html, /name="robots" content="noindex,follow"/);
+  assert.doesNotMatch(html, /rel="canonical"/);
+  assert.match(html, /data-server-rendered="true"/);
+});
+
+test('GET /events: 아카이브 목록 SSR 라우팅 + 메타 제목', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(1421, '아카이브 공지 제목'), new Date());
+  const fetchApp = createApp(kv);
+  const res = await fetchApp('/events');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-page-kind="archive"/);
+  assert.match(html, /아카이브 공지 제목/);
+  assert.match(html, /<title>썬데이 메이플 이벤트 모아보기 \| 일요일 요정<\/title>/);
+});
+
+test('GET /: 캐시된 공지 SSR + 초기 데이터 JSON 이스케이프', async () => {
+  const evil = sampleNotice(9, '악성 </script><script>alert(1)</script> 제목');
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: '2026-05-24T01:00:00.000Z', notice: { ...evil, dateEventEnd: '2027-05-25T23:59:00+09:00' } },
+  });
+  const fetchApp = createApp(kv);
+  const res = await fetchApp('/');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-server-rendered="true"/);
+  assert.match(html, /id="initial-page"/);
+  assert.doesNotMatch(html, /<\/script><script>alert\(1\)<\/script>/);
+});
+
+test('GET /: API 키 없음(unconfigured 503) 시 SSR 상태코드 503 전파', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/');
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /data-page-kind="home"/);
+});
+
+test('HEAD /events: 본문 없이 200', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/events', { method: 'HEAD' });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '');
+});
+
+test('알 수 없는 페이지 경로: 소프트 404 대신 404 SSR, 없는 자산 경로는 404', async () => {
+  const fetchApp = createApp(createMockKv());
+  const soft = await fetchApp('/no-such-page');
+  assert.equal(soft.status, 404);
+  assert.match(await soft.text(), /data-page-kind="not-found"/);
+
+  // ASSETS 스텁은 SPA 폴백 셸(200 text/html)을 반환하므로 워커가 404로 교정해야 함
+  const asset = await fetchApp('/missing.js');
+  assert.equal(asset.status, 404);
+});
+
+test('페이지 경로에 POST: 405', async () => {
+  const fetchApp = createApp(createMockKv());
+  const res = await fetchApp('/events', { method: 'POST' });
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.get('Allow'), 'GET, HEAD');
+});
