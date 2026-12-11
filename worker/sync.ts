@@ -108,47 +108,39 @@ interface PushSummaryResolution {
   summaryText: string | null;
 }
 
-async function resolvePushSummaryText(
+// AI 요약 확보(캐시 우선, 없으면 Gemini 생성 후 캐시 저장).
+// 푸시 발송 여부와 무관하게 공유 미리보기(OG)에도 쓰이므로,
+// 이미 발송된 공지여도 캐시가 없으면 여기서 생성한다.
+async function ensureAiSummary(
   pushKv: PushKvStore,
   notice: SundayEventNotice,
   gemini: GeminiConfig | null | undefined,
   fetchImpl: typeof fetch,
   now: Date
-): Promise<PushSummaryResolution> {
-  if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
-  // 이미 알린 공지/이미지 조합이면 푸시가 어차피 건너뛰므로 Gemini를 부르지 않는다.
-  if (await isAlreadyNotified(pushKv, notice)) return { shouldSend: true, summaryText: null };
+): Promise<CachedAiSummary | null> {
+  if (!gemini?.apiKey?.trim()) return null;
 
   const cached = await readCachedAiSummary(pushKv, notice);
   if (cached) {
     console.log(JSON.stringify({ message: 'gemini_summary_cache_hit', noticeId: notice.noticeId }));
-    return { shouldSend: true, summaryText: cached.summary };
+    return cached;
   }
 
   const imageUrls = extractImageUrls(notice.contentsHtml);
   if (imageUrls.length === 0 && notice.imageUrl) imageUrls.push(notice.imageUrl);
 
   const summary = await summarizeSundayNotice(gemini, notice, imageUrls, fetchImpl);
-  if (!summary) {
-    console.error(
-      JSON.stringify({
-        message: 'push_blocked_waiting_ai_summary',
-        noticeId: notice.noticeId,
-        reason: 'summary_unavailable',
-      })
-    );
-    return { shouldSend: false, summaryText: null };
-  }
+  if (!summary) return null;
 
+  const record: CachedAiSummary = {
+    noticeId: notice.noticeId,
+    imageUrl: notice.imageUrl,
+    summary: summary.summary,
+    highlights: summary.highlights,
+    model: gemini.model?.trim() || GEMINI_DEFAULT_MODEL,
+    createdAt: now.toISOString(),
+  };
   try {
-    const record: CachedAiSummary = {
-      noticeId: notice.noticeId,
-      imageUrl: notice.imageUrl,
-      summary: summary.summary,
-      highlights: summary.highlights,
-      model: gemini.model?.trim() || GEMINI_DEFAULT_MODEL,
-      createdAt: now.toISOString(),
-    };
     await pushKv.put(aiSummaryCacheKey(notice.noticeId), JSON.stringify(record), {
       expirationTtl: AI_SUMMARY_TTL_SECONDS,
     });
@@ -161,7 +153,38 @@ async function resolvePushSummaryText(
       })
     );
   }
-  return { shouldSend: true, summaryText: summary.summary };
+  return record;
+}
+
+async function resolvePushSummaryText(
+  pushKv: PushKvStore,
+  notice: SundayEventNotice,
+  gemini: GeminiConfig | null | undefined,
+  fetchImpl: typeof fetch,
+  now: Date
+): Promise<PushSummaryResolution> {
+  if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
+
+  const ensured = await ensureAiSummary(pushKv, notice, gemini, fetchImpl, now);
+
+  // 이미 알린 공지/이미지 조합이면 발송은 건너뛰지만(notify가 중복 차단),
+  // 위에서 OG용 요약을 이미 확보했으므로 그 결과를 그대로 넘긴다.
+  if (await isAlreadyNotified(pushKv, notice)) {
+    return { shouldSend: true, summaryText: ensured?.summary ?? null };
+  }
+
+  if (!ensured) {
+    console.error(
+      JSON.stringify({
+        message: 'push_blocked_waiting_ai_summary',
+        noticeId: notice.noticeId,
+        reason: 'summary_unavailable',
+      })
+    );
+    return { shouldSend: false, summaryText: null };
+  }
+
+  return { shouldSend: true, summaryText: ensured.summary };
 }
 
 export function isKstFriday(now: Date): boolean {

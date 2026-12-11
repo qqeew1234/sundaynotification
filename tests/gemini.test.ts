@@ -370,7 +370,7 @@ test('syncSundayEventToKv(Gemini): 요약 생성→캐시 저장, 푸시 실패 
   assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
 });
 
-test('syncSundayEventToKv(Gemini): 이미 알린 공지면 Gemini·푸시 모두 호출하지 않음', async () => {
+test('syncSundayEventToKv(Gemini): 이미 알린 공지여도 OG용 요약은 생성하고 푸시는 보내지 않음', async () => {
   const kv = createMockKv({
     [KV_LAST_NOTIFIED_KEY]: {
       noticeId: 777,
@@ -386,8 +386,9 @@ test('syncSundayEventToKv(Gemini): 이미 알린 공지면 Gemini·푸시 모두
     vapid,
     gemini: { apiKey: 'gemini-test-key' },
   });
-  assert.equal(state.geminiCalls, 0);
+  assert.equal(state.geminiCalls, 1);
   assert.equal(state.pushCalls, 0);
+  assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
 });
 
 test('syncSundayEventToKv(Gemini): Gemini 500이면 동기화는 완료하되 푸시는 보류 (요약 전 발송 금지)', async () => {
