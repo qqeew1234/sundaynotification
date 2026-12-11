@@ -327,7 +327,10 @@ export async function syncSundayEventToKv(
             error: err instanceof Error ? err.message : String(err),
           })
         );
-        resolution = { shouldSend: true, summaryText: null };
+        // Gemini 설정 시에는 요약 없는 발송을 하지 않는다 (스케줄 경로에서는 실패 처리되어 재시도됨).
+        resolution = options.gemini?.apiKey?.trim()
+          ? { shouldSend: false, summaryText: null }
+          : { shouldSend: true, summaryText: null };
       }
 
       if (!resolution.shouldSend) {

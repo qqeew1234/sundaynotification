@@ -266,7 +266,8 @@ export async function notifySubscribersIfNewImage(
     );
   }
 
-  if (keys.length === 0 || sent > 0 || (failed === 0 && removed > 0)) {
+  // 구독자 0명인 경우를 발송 완료로 표시하면 이후 구독자는 같은 공지 알림을 영원히 받지 못한다.
+  if (sent > 0 || (failed === 0 && removed > 0)) {
     const state: LastNotifiedState = {
       noticeId: notice.noticeId,
       imageUrl: notice.imageUrl,

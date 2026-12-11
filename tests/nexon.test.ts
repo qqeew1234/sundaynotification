@@ -290,6 +290,34 @@ test('notifySubscribersIfNewImage: 발송 fetch 타임아웃 시 failed 로 집�
   assert.deepEqual(result, { action: 'dispatched', sent: 0, failed: 1, removed: 0 });
 });
 
+test('notifySubscribersIfNewImage: 구독자 0명이면 발송 완료로 표시하지 않아 이후 구독도 받을 수 있음', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  const activeNotice: SundayEventNotice = {
+    noticeId: 4,
+    title: '[썬데이 메이플] 구독자 없음 테스트',
+    url: 'https://example.com/4',
+    imageUrl: 'https://cdn.example.com/sunday-4.png',
+    startAt: '2026-05-24 00:00',
+    endAt: '2026-05-26 00:00',
+    dateEventEnd: '2026-05-26T00:00:00+09:00',
+    contentsHtml: '<img src="https://cdn.example.com/sunday-4.png">',
+  };
+
+  const noFetch = (async () => {
+    throw new Error('no subscribers: fetch must not be called');
+  }) as typeof fetch;
+  const r1 = await notifySubscribersIfNewImage(kv, vapid, activeNotice, now, noFetch);
+  assert.deepEqual(r1, { action: 'dispatched', sent: 0, failed: 0, removed: 0 });
+  assert.equal(await kv.get(KV_LAST_NOTIFIED_KEY, 'json'), null);
+
+  await saveSubscription(kv, sampleSub, now);
+  const okFetch = (async () => new Response(null, { status: 201 })) as typeof fetch;
+  const r2 = await notifySubscribersIfNewImage(kv, vapid, activeNotice, now, okFetch);
+  assert.deepEqual(r2, { action: 'dispatched', sent: 1, failed: 0, removed: 0 });
+  assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
+});
+
 test('runScheduledSync: 상세 이미지 조회 실패 시 1분 후 재시도 후 즉시 푸시 발송', async () => {
   const kv = createMockKv();
   const vapid = await generateTestVapid();
