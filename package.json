@@ -7,6 +7,8 @@
     "dev": "vite",
     "dev:cloud": "npm run kv:pull && vite",
     "kv:pull": "node scripts/pull-cloud-kv.mjs",
+    "push:test": "node scripts/test-push.mjs",
+    "push:test-sunday": "node scripts/test-push.mjs --sunday",
     "cf:types": "wrangler types",
     "typecheck": "tsc -b",
     "test": "node --test tests/nexon.test.ts tests/worker.test.ts tests/gemini.test.ts",

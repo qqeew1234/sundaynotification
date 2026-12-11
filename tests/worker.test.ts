@@ -681,6 +681,160 @@ test('POST /api/push/subscribe: Origin 없음 403, 잘못된 본문 400, 정상 
   assert.equal(ok.status, 201);
 });
 
+test('POST /api/push/test: 시크릿 없으면 403, dry-run은 발송 없이 대상 수만 반환', async () => {
+  const kv = createMockKv({
+    'push:sub:abc': {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/example-token-123456',
+      keys: {
+        p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+        auth: 'tBHItJI5svbpez7KI4CCXg',
+      },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  });
+  const app = createApp(kv, {
+    PUSH_TEST_SECRET: 'test-secret',
+    VAPID_PUBLIC_KEY: 'test-public',
+    VAPID_PRIVATE_KEY: 'test-private',
+    VAPID_SUBJECT: 'mailto:test@example.com',
+  });
+
+  const noAuth = await app('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dry_run: true }),
+  });
+  assert.equal(noAuth.status, 403);
+
+  const wrongAuth = await app('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-push-test-secret': 'wrong' },
+    body: JSON.stringify({ dry_run: true }),
+  });
+  assert.equal(wrongAuth.status, 403);
+
+  const dry = await app('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-push-test-secret': 'test-secret' },
+    body: JSON.stringify({ dry_run: true }),
+  });
+  assert.equal(dry.status, 200);
+  assert.deepEqual(await dry.json(), {
+    status: 'dry-run',
+    dryRun: true,
+    subscribers: 1,
+    sent: 0,
+    failed: 0,
+    removed: 0,
+  });
+});
+
+test('POST /api/push/test: 시크릿이 맞으면 실제로 발송한다', async () => {
+  const kp = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const pubRaw = Buffer.from(await crypto.subtle.exportKey('raw', kp.publicKey)).toString('base64url');
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const kv = createMockKv({
+    'push:sub:live': {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/example-token-123456',
+      keys: {
+        p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+        auth: 'tBHItJI5svbpez7KI4CCXg',
+      },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  });
+  const app = createApp(kv, {
+    PUSH_TEST_SECRET: 'test-secret',
+    VAPID_PUBLIC_KEY: pubRaw,
+    VAPID_PRIVATE_KEY: jwk.d ?? '',
+    VAPID_SUBJECT: 'mailto:test@example.com',
+  });
+
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+  try {
+    const res = await app('/api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-push-test-secret': 'test-secret' },
+      body: JSON.stringify({ message: '테스트 문구' }),
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as { sent: number; subscribers: number };
+    assert.equal(data.sent, 1);
+    assert.equal(data.subscribers, 1);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('POST /api/push/test mode=sunday: 캐시 공지+AI 요약으로 실제 페이로드 조립, 캐시 없으면 409', async () => {
+  const notice = sampleNotice(1421, '특별 이벤트');
+  const sub = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/example-token-123456',
+    keys: {
+      p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+      auth: 'tBHItJI5svbpez7KI4CCXg',
+    },
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: '2026-05-24T01:00:00.000Z', notice },
+    [aiSummaryCacheKey(1421)]: {
+      noticeId: 1421,
+      imageUrl: notice.imageUrl,
+      summary: '코인 100개를 받을 수 있어요.',
+      highlights: ['코인 100개'],
+      model: 'test-model',
+      createdAt: '2026-05-24T01:00:00.000Z',
+    },
+    'push:sub:live': sub,
+  });
+  const app = createApp(kv, {
+    PUSH_TEST_SECRET: 'test-secret',
+    VAPID_PUBLIC_KEY: 'test-public',
+    VAPID_PRIVATE_KEY: 'test-private',
+    VAPID_SUBJECT: 'mailto:test@example.com',
+  });
+
+  const res = await app('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-push-test-secret': 'test-secret' },
+    body: JSON.stringify({ mode: 'sunday', dry_run: true }),
+  });
+  assert.equal(res.status, 200);
+  const data = (await res.json()) as { mode?: string; title?: string; body?: string; subscribers?: number; sent?: number };
+  assert.equal(data.mode, 'sunday');
+  assert.equal(data.title, '5월 24일(일) 썬데이 메이플');
+  assert.equal(data.body, '코인 100개를 받을 수 있어요.');
+  assert.equal(data.subscribers, 1);
+  assert.equal(data.sent, 0);
+
+  const emptyApp = createApp(createMockKv({ 'push:sub:live': sub }), {
+    PUSH_TEST_SECRET: 'test-secret',
+    VAPID_PUBLIC_KEY: 'test-public',
+    VAPID_PRIVATE_KEY: 'test-private',
+    VAPID_SUBJECT: 'mailto:test@example.com',
+  });
+  const noCache = await emptyApp('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-push-test-secret': 'test-secret' },
+    body: JSON.stringify({ mode: 'sunday', dry_run: true }),
+  });
+  assert.equal(noCache.status, 409);
+});
+
 test('GET /robots.txt 와 /sitemap.xml: 아카이브 이벤트 URL 포함', async () => {
   const kv = createMockKv();
   await saveArchivedNotice(kv, sampleNotice(1421), new Date());

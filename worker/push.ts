@@ -55,6 +55,18 @@ export interface PushDispatchResult {
   sent: number;
   failed: number;
   removed: number;
+  subscribers?: number;
+  dryRun?: boolean;
+}
+
+export interface OutboundPushPayload {
+  [key: string]: string;
+  title: string;
+  body: string;
+  image: string;
+  url: string;
+  noticeUrl: string;
+  tag: string;
 }
 
 export function isValidPushEndpoint(rawUrl: string): string | null {
@@ -182,6 +194,59 @@ export function buildSundayPushPayload(notice: SundayEventNotice, summaryText?: 
   };
 }
 
+async function sendPayloadToSubscription(
+  sub: StoredPushSubscription,
+  payloadData: OutboundPushPayload,
+  vapid: VapidConfig,
+  topic: string,
+  fetchImpl: typeof fetch,
+  fetchTimeoutMs: number
+): Promise<'sent' | 'expired' | 'failed'> {
+  try {
+    const built = await buildPushPayload(
+      {
+        data: payloadData,
+        options: {
+          ttl: 60 * 60 * 12,
+          urgency: 'high',
+          topic,
+        },
+      },
+      {
+        endpoint: sub.endpoint,
+        expirationTime: null,
+        keys: sub.keys,
+      },
+      vapid
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), fetchTimeoutMs);
+    let res: Response;
+    try {
+      res = await fetchImpl(sub.endpoint, {
+        method: built.method,
+        headers: built.headers,
+        body: built.body,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (res.status === 404 || res.status === 410) return 'expired';
+    return res.ok ? 'sent' : 'failed';
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'push_send_error',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return 'failed';
+  }
+}
+
 export async function notifySubscribersIfNewImage(
   kv: PushKvStore,
   vapid: VapidConfig | null,
@@ -217,54 +282,21 @@ export async function notifySubscribersIfNewImage(
       batch.map(async (key) => {
         const sub = await kv.get<StoredPushSubscription>(key, 'json');
         if (!sub) return;
-        try {
-          const built = await buildPushPayload(
-            {
-              data: payloadData,
-              options: {
-                ttl: 60 * 60 * 12,
-                urgency: 'high',
-                topic: `sunday-${notice.noticeId}`,
-              },
-            },
-            {
-              endpoint: sub.endpoint,
-              expirationTime: null,
-              keys: sub.keys,
-            },
-            vapid
-          );
-
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), fetchTimeoutMs);
-          let res: Response;
-          try {
-            res = await fetchImpl(sub.endpoint, {
-              method: built.method,
-              headers: built.headers,
-              body: built.body,
-              signal: controller.signal,
-            });
-          } finally {
-            clearTimeout(timer);
-          }
-
-          if (res.status === 404 || res.status === 410) {
-            await kv.delete(key);
-            removed++;
-          } else if (res.ok) {
-            sent++;
-          } else {
-            failed++;
-          }
-        } catch (err) {
+        const outcome = await sendPayloadToSubscription(
+          sub,
+          payloadData,
+          vapid,
+          `sunday-${notice.noticeId}`,
+          fetchImpl,
+          fetchTimeoutMs
+        );
+        if (outcome === 'expired') {
+          await kv.delete(key);
+          removed++;
+        } else if (outcome === 'sent') {
+          sent++;
+        } else {
           failed++;
-          console.error(
-            JSON.stringify({
-              message: 'push_send_error',
-              error: err instanceof Error ? err.message : String(err),
-            })
-          );
         }
       })
     );
@@ -294,4 +326,60 @@ export async function notifySubscribersIfNewImage(
   );
 
   return { action: 'dispatched', sent, failed, removed };
+}
+
+// 테스트 알림 전용 발송: 워커 안에서 KV를 바로 조회하므로 외부에서 구독자마다
+// 조회할 필요가 없다. dryRun이면 실제 발송 없이 대상 수만 센다.
+export async function dispatchTestPush(
+  kv: PushKvStore,
+  vapid: VapidConfig | null,
+  payloadData: OutboundPushPayload,
+  options: { dryRun?: boolean; fetchImpl?: typeof fetch; fetchTimeoutMs?: number } = {}
+): Promise<PushDispatchResult> {
+  const dryRun = options.dryRun === true;
+  if (!vapid) {
+    return { action: 'skipped_unconfigured', sent: 0, failed: 0, removed: 0, subscribers: 0, dryRun };
+  }
+
+  const keys = await listAllSubscriptionKeys(kv);
+  if (dryRun) {
+    return { action: 'dispatched', sent: 0, failed: 0, removed: 0, subscribers: keys.length, dryRun: true };
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? PUSH_FETCH_TIMEOUT_MS;
+  let sent = 0;
+  let failed = 0;
+  let removed = 0;
+
+  for (let i = 0; i < keys.length; i += BATCH_SIZE) {
+    const batch = keys.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (key) => {
+        const sub = await kv.get<StoredPushSubscription>(key, 'json');
+        if (!sub) return;
+        const outcome = await sendPayloadToSubscription(sub, payloadData, vapid, 'sunday-test', fetchImpl, fetchTimeoutMs);
+        if (outcome === 'expired') {
+          await kv.delete(key);
+          removed++;
+        } else if (outcome === 'sent') {
+          sent++;
+        } else {
+          failed++;
+        }
+      })
+    );
+  }
+
+  console.log(
+    JSON.stringify({
+      message: 'push_test_dispatched',
+      subscribers: keys.length,
+      sent,
+      failed,
+      removed,
+    })
+  );
+
+  return { action: 'dispatched', sent, failed, removed, subscribers: keys.length, dryRun: false };
 }

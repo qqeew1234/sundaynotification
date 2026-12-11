@@ -2,7 +2,9 @@ import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { getArchivedNotice, listArchivedNotices, refreshDueArchivedNotices, saveArchivedNotice } from './archive.ts';
 import type { InitialPage } from '../src/page-types.ts';
 import {
+  buildSundayPushPayload,
   deleteSubscription,
+  dispatchTestPush,
   isValidPushEndpoint,
   saveSubscription,
   validatePushSubscription,
@@ -32,6 +34,7 @@ export interface WorkerEnv {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  PUSH_TEST_SECRET?: string;
 }
 
 export interface ScheduledLike {
@@ -59,6 +62,7 @@ const API_ROUTES = [
   { method: 'GET', path: '/api/push/vapid-public-key' },
   { method: 'POST', path: '/api/push/subscribe' },
   { method: 'POST', path: '/api/push/unsubscribe' },
+  { method: 'POST', path: '/api/push/test' },
 ] as const;
 
 function getGeminiConfig(env: WorkerEnv): GeminiConfig | null {
@@ -358,6 +362,66 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     );
   }
 
+  // 테스트 알림 발송: PUSH_TEST_SECRET 헤더 인증이 있을 때만 연다 (미설정 시 fail-closed 403).
+  async function handleTestPush(request: Request, env: WorkerEnv): Promise<Response> {
+    const secret = env.PUSH_TEST_SECRET?.trim();
+    const provided = request.headers.get('x-push-test-secret')?.trim();
+    if (!secret || !provided || provided !== secret) {
+      return Response.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
+    const vapid = getVapidConfig(env);
+    if (!vapid) {
+      return Response.json(
+        { error: 'VAPID가 설정되지 않았습니다.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    const body = (await readBoundedJson(request)) ?? {};
+    const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+    const message =
+      typeof record.message === 'string' && record.message.trim()
+        ? record.message.trim().slice(0, 200)
+        : '푸시 테스트 알림입니다. 이 알림이 보이면 테스트 성공이에요.';
+    const dryRun = record.dry_run === true || record.dryRun === true;
+    const sundayMode = record.mode === 'sunday';
+    let payloadData: ReturnType<typeof buildSundayPushPayload>;
+    if (sundayMode) {
+      // 실제 발송과 같은 페이로드: 캐시된 공지 + AI 요약을 운영 빌더로 조립한다.
+      // 테스트 발송은 last-notified를 건드리지 않으므로 정규 발송을 막지 않는다.
+      const cached = await readCachedSundayEvent(env.SUNDAY_KV);
+      if (!cached?.notice) {
+        return Response.json(
+          { error: '캐시된 썬데이 공지가 없습니다.' },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+      const summaryText = (await readCachedAiSummary(env.SUNDAY_KV, cached.notice))?.summary ?? null;
+      payloadData = buildSundayPushPayload(cached.notice, summaryText);
+    } else {
+      payloadData = {
+        title: '썬데이 메이플 테스트',
+        body: message,
+        image: '',
+        url: `${SITE_ORIGIN}/`,
+        noticeUrl: '',
+        tag: `push-test-${Date.now()}`,
+      };
+    }
+    const result = await dispatchTestPush(env.SUNDAY_KV, vapid, payloadData, { dryRun });
+    return Response.json(
+      {
+        status: dryRun ? 'dry-run' : 'dispatched',
+        dryRun,
+        ...(sundayMode ? { mode: 'sunday', title: payloadData.title, body: payloadData.body } : {}),
+        subscribers: result.subscribers ?? 0,
+        sent: result.sent,
+        failed: result.failed,
+        removed: result.removed,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   async function handleApiRequest(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
     const path = url.pathname;
     const route = API_ROUTES.find((r) => r.path === path);
@@ -404,6 +468,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           );
     } else if (path === '/api/push/subscribe') {
       response = await handleSubscribe(request, env, url);
+    } else if (path === '/api/push/test') {
+      response = await handleTestPush(request, env);
     } else {
       response = await handleUnsubscribe(request, env, url);
     }
