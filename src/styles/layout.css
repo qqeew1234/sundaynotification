@@ -513,26 +513,6 @@
   border: 0;
 }
 
-/* 상단 스크롤 인디케이터 (모든 페이지 공통, fixed라 레이아웃을 밀지 않음) */
-.scroll-progress {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  z-index: 1100;
-  background: var(--glass-border-subtle);
-  pointer-events: none;
-}
-
-.scroll-progress-bar {
-  height: 100%;
-  width: 100%;
-  background: var(--brand-gradient);
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-
 @media (min-width: 768px) {
   .app-container {
     padding: 20px 24px 0;

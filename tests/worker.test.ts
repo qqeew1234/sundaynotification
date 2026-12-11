@@ -23,7 +23,7 @@ import {
   resolvePwaInstallAction,
   resolvePwaInstallAvailability,
 } from '../src/pwa-install.ts';
-import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
+import { nextHeaderVisible } from '../src/scroll-progress.ts';
 import { extractBundleAssetPath } from '../src/site-update.ts';
 import type { InitialPage } from '../src/page-types.ts';
 
@@ -357,17 +357,6 @@ test('pwa-install-init.js: beforeinstallprompt 조기 캡처 스크립트가 번
   assert.match(hook, /window\.__pwaDeferredPrompt/);
   assert.match(hook, /addEventListener\('pwa:prompt-available', adoptDeferredPrompt\)/);
   assert.match(hook, /adoptDeferredPrompt\(\);/);
-});
-
-test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {
-  assert.equal(computeScrollProgress(0, 2000, 1000), 0);
-  assert.equal(computeScrollProgress(500, 2000, 1000), 0.5);
-  assert.equal(computeScrollProgress(1000, 2000, 1000), 1);
-  assert.equal(computeScrollProgress(1500, 2000, 1000), 1);
-  assert.equal(computeScrollProgress(-50, 2000, 1000), 0);
-  // 스크롤바가 없는 짧은 페이지: 다 찬 게이지로 보이지 않게 0
-  assert.equal(computeScrollProgress(0, 800, 1000), 0);
-  assert.equal(computeScrollProgress(0, 1000, 1000), 0);
 });
 
 test('extractBundleAssetPath: 번들 JS 경로 추출, 없으면 null', () => {

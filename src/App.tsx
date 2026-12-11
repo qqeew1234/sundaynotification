@@ -8,7 +8,6 @@ import { EventCard } from './components/EventCard.tsx';
 import { Header } from './components/Header.tsx';
 import { InstallGuideModal } from './components/InstallGuideModal.tsx';
 import { IosInstallNotice } from './components/IosInstallNotice.tsx';
-import { ScrollProgress } from './components/ScrollProgress.tsx';
 import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
 import { usePwaInstall } from './hooks/usePwaInstall.ts';
 import { usePushNotification } from './hooks/usePushNotification.ts';
@@ -189,7 +188,6 @@ export default function App({ initialPage }: AppProps = {}) {
 
   return (
     <>
-      <ScrollProgress />
       <div className="app-shell">
         <div className="app-container">
           <Header
