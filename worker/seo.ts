@@ -44,7 +44,7 @@ export function pageMetadata(page: InitialPage): PageMetadata {
   if (page.kind === 'archive') {
     return {
       title,
-      description: '현재와 지난 썬데이 메이플 이벤트 공지, 진행 기간과 상세 내용을 모아 확인하세요.',
+      description: '지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요.',
       canonical: `${SITE_ORIGIN}/events`,
     };
   }
@@ -65,7 +65,7 @@ export function renderSeoData(page: InitialPage, canonical: string): string {
   const name = page.kind === 'event'
     ? page.event.title
     : page.kind === 'archive'
-      ? '썬데이 메이플 이벤트 모아보기'
+      ? '지난 썬데이'
       : '일요일 요정';
   const json = JSON.stringify({
     '@context': 'https://schema.org',

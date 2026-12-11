@@ -103,9 +103,6 @@ export default function App({ initialPage }: AppProps = {}) {
   if (initialPage?.kind === 'archive') {
     body = (
       <section className="archive-page">
-        <p className="eyebrow">MAPLESTORY · SUNDAY EVENT</p>
-        <h1 className="section-title">썬데이 메이플 이벤트 모아보기</h1>
-        <p className="section-lead">현재와 지난 이벤트의 진행 기간, 공지 내용을 확인하세요.</p>
         {initialPage.events.length ? (
           <ol className="archive-list">
             {initialPage.events.map((event) => (
@@ -119,17 +116,13 @@ export default function App({ initialPage }: AppProps = {}) {
             ))}
           </ol>
         ) : (
-          <p className="archive-empty">새 이벤트 공지를 확인하면 이곳에 모아 보여드릴게요.</p>
+          <p className="archive-empty">지난 썬데이가 아직 없어요. 새 공지를 확인하면 이곳에 모아 보여드릴게요.</p>
         )}
       </section>
     );
   } else if (initialPage?.kind === 'event') {
     body = (
       <>
-        <nav className="breadcrumbs" aria-label="현재 위치">
-          <a href="/">홈</a><span aria-hidden="true">/</span><a href="/events">이벤트 모아보기</a>
-        </nav>
-        <p className="eyebrow">썬데이 메이플 이벤트</p>
         <EventCard
           notice={initialPage.event}
           showShowcase={false}
@@ -146,7 +139,7 @@ export default function App({ initialPage }: AppProps = {}) {
         <p className="eyebrow">404 · NOT FOUND</p>
         <h1 className="section-title">이벤트를 찾을 수 없습니다.</h1>
         <p className="section-lead">주소가 잘못되었거나 더 이상 제공되지 않는 이벤트입니다.</p>
-        <a className="text-link" href="/events">이벤트 모아보기로 이동 <span aria-hidden="true">↗</span></a>
+        <a className="text-link" href="/events">지난 썬데이로 이동 <span aria-hidden="true">↗</span></a>
       </section>
     );
   } else if (state.kind === 'loading') {

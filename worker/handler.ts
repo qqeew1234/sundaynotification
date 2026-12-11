@@ -113,6 +113,12 @@ function emptyBody(
   };
 }
 
+// 지난 썬데이 페이지에는 진행 중인 이번 주 공지를 제외하고 종료된 공지만 표시한다.
+function isEndedNotice(notice: SundayEventNotice, now: Date): boolean {
+  const endMs = Date.parse(notice.dateEventEnd);
+  return Number.isFinite(endMs) && endMs <= now.getTime();
+}
+
 function isKnownPagePath(pathname: string): boolean {
   return (
     pathname === '/' ||
@@ -256,11 +262,13 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       if (live) {
         const liveList = await fetchLiveJson<{ events: SundayEventNotice[] }>('/api/sunday-events');
         if (liveList) {
-          return deps.renderPage(request, env, { kind: 'archive', events: liveList.data.events });
+          const pastEvents = liveList.data.events.filter((event) => isEndedNotice(event, now));
+          return deps.renderPage(request, env, { kind: 'archive', events: pastEvents });
         }
       }
       const records = await listArchivedNotices(env.SUNDAY_KV, now);
-      const events = await Promise.all(records.map((record) => attachAiSummary(env.SUNDAY_KV, record.notice)));
+      const pastRecords = records.filter((record) => isEndedNotice(record.notice, now));
+      const events = await Promise.all(pastRecords.map((record) => attachAiSummary(env.SUNDAY_KV, record.notice)));
       return deps.renderPage(request, env, { kind: 'archive', events });
     }
     const eventMatch = /^\/events\/(\d+)\/?$/.exec(url.pathname);

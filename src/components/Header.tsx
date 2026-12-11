@@ -102,14 +102,14 @@ export function Header({
             href="/"
             aria-current={navCurrent === 'home' ? 'page' : undefined}
           >
-            이번 주 이벤트
+            이번 주 썬데이
           </a>
           <a
             className={`nav-item${navCurrent === 'archive' ? ' active' : ''}`}
             href="/events"
             aria-current={navCurrent === 'archive' ? 'page' : undefined}
           >
-            이벤트 모아보기
+            지난 썬데이
           </a>
         </nav>
 

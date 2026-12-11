@@ -534,6 +534,24 @@ test('GET /events: 아카이브 목록 SSR 라우팅 + 메타 제목', async () 
   assert.match(html, /<title>5월 24일\(일\) 썬데이 메이플 - 일요일 요정<\/title>/);
 });
 
+test('GET /events: 진행 중 공지는 제외하고 종료된 지난 썬데이만 표시', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, { ...sampleNotice(2001, '현재 진행중 공지 제목'), dateEventEnd: '2099-01-01T23:59:00+09:00' }, new Date());
+  await saveArchivedNotice(kv, { ...sampleNotice(2002, '종료된 지난 공지 제목'), dateEventEnd: '2020-01-01T23:59:00+09:00' }, new Date());
+  const res = await createApp(kv)('/events');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /종료된 지난 공지 제목/);
+  assert.doesNotMatch(html, /현재 진행중 공지 제목/);
+
+  // 종료된 이벤트가 하나도 없으면 빈 목록으로 내려간다 (안내 문구는 앱이 표시)
+  const onlyCurrentKv = createMockKv();
+  await saveArchivedNotice(onlyCurrentKv, { ...sampleNotice(2003, '현재 진행중 공지 제목'), dateEventEnd: '2099-01-01T23:59:00+09:00' }, new Date());
+  const emptyRes = await createApp(onlyCurrentKv)('/events');
+  const emptyHtml = await emptyRes.text();
+  assert.match(emptyHtml, /"events":\[\]/);
+});
+
 test('GET /: 캐시된 공지 SSR + 초기 데이터 JSON 이스케이프', async () => {
   const evil = sampleNotice(9, '악성 </script><script>alert(1)</script> 제목');
   const kv = createMockKv({
