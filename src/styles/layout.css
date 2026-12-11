@@ -116,7 +116,7 @@
   animation: spin 0.8s linear infinite;
 }
 
-/* 비밀 메시지 팝오버는 하단 토스트로 대체됨 (닫기 버튼 스타일은 알림 팝오버에서 계속 사용) */
+/* 비밀 메시지 팝오버는 하단 토스트로 대체됨 (닫기 버튼 스타일은 알림 모달에서 계속 사용) */
 
 .secret-chat-close {
   width: 44px;
@@ -138,25 +138,40 @@
 
 /* (secret-chat-body/message 규칙 제거됨) */
 
-/* 알림 안내 팝오버 (종 아이콘) */
+/* 알림 안내 모달 (종 아이콘) — body 포털 렌더링, 헤더 스태킹 컨텍스트와 분리 */
 .push-anchor {
-  position: relative;
   display: flex;
 }
 
+.push-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
 .push-guide {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  z-index: 50;
-  width: min(320px, calc(100vw - 40px));
-  overflow: hidden;
-  background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-dropdown);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  animation: fadeScaleIn 0.16s ease-out;
+  width: 100%;
+  max-width: 380px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--glass-border-subtle);
+  box-shadow: var(--glass-shadow-modal);
+  color: var(--color-text-default);
+  animation: modalPopIn 0.18s ease-out;
+}
+
+:root[data-theme="dark"] .push-guide {
+  background: rgba(16, 20, 34, 0.96);
+  border-color: var(--glass-border);
 }
 
 .push-guide-header {

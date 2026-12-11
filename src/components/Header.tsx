@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { nextHeaderVisible } from '../scroll-progress.ts';
 import { BellIcon, BellRingIcon, CloseIcon, MoonIcon, SunIcon } from './icons.tsx';
 
@@ -29,7 +30,6 @@ export function Header({
 }: HeaderProps) {
   const [pushGuideOpen, setPushGuideOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
-  const pushRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const hiddenRef = useRef(false);
 
@@ -52,18 +52,11 @@ export function Header({
 
   useEffect(() => {
     if (!pushGuideOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!pushRef.current?.contains(e.target as Node)) setPushGuideOpen(false);
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPushGuideOpen(false);
     };
-    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('keydown', onKey);
   }, [pushGuideOpen]);
 
   // 히든 메시지: 상단 팝업 대신 하단 중앙 토스트로 표시
@@ -82,6 +75,7 @@ export function Header({
   };
 
   return (
+    <>
     <div
       ref={headerRef}
       className={`header-wrapper${floatingHidden ? ' is-floating-hidden' : ''}`}
@@ -121,7 +115,7 @@ export function Header({
 
         <div className="header-actions">
           {showPushButton && (
-            <div className="push-anchor" ref={pushRef}>
+            <div className="push-anchor">
               <button
                 type="button"
                 className={`glass-btn theme-toggle-btn push-toggle-btn icon-btn ${isPushSubscribed ? 'is-active' : ''}`}
@@ -135,85 +129,6 @@ export function Header({
               >
                 {isPushSubscribed ? <BellRingIcon size={19} /> : <BellIcon size={19} />}
               </button>
-
-              {pushGuideOpen && (
-                <section className="push-guide glass-panel-strong" role="dialog" aria-label="썬데이 메이플 알림 안내">
-                  <div className="push-guide-header">
-                    <span className="push-guide-title">
-                      {isPushSubscribed ? <BellRingIcon size={16} /> : <BellIcon size={16} />}
-                      썬데이 메이플 알림
-                    </span>
-                    <button
-                      type="button"
-                      className="secret-chat-close"
-                      aria-label="알림 안내 닫기"
-                      onClick={() => setPushGuideOpen(false)}
-                    >
-                      <CloseIcon size={16} />
-                    </button>
-                  </div>
-                  <div className="push-guide-body">
-                    {needsIosInstall ? (
-                      <>
-                        <p className="push-guide-desc">
-                          iPhone·iPad에서는 홈 화면에 추가한 뒤에만 알림을 받을 수 있어요.
-                        </p>
-                        <ol className="push-guide-steps">
-                          <li>
-                            <span className="push-guide-step-num" aria-hidden="true">1</span>
-                            아래쪽 공유 버튼을 눌러요
-                          </li>
-                          <li>
-                            <span className="push-guide-step-num" aria-hidden="true">2</span>
-                            홈 화면에 추가를 선택해요
-                          </li>
-                          <li>
-                            <span className="push-guide-step-num" aria-hidden="true">3</span>
-                            설치된 앱을 열어 종 버튼을 켜요
-                          </li>
-                        </ol>
-                        <p className="push-guide-note">iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.</p>
-                      </>
-                    ) : isPushSubscribed ? (
-                      <>
-                        <p className="push-guide-desc">
-                          새 썬데이 메이플 공지가 올라오면 핵심 요약과 함께 바로 알려드려요.
-                        </p>
-                        <p className="push-guide-status">
-                          지금 <strong>알림이 켜져 있어요</strong>
-                        </p>
-                        <button
-                          type="button"
-                          className="glass-btn push-guide-action"
-                          onClick={handleTogglePush}
-                          disabled={isPushLoading}
-                        >
-                          알림 끄기
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p className="push-guide-desc">
-                          매주 금요일 새 공지가 올라오면, 긴 이미지 대신 핵심 혜택만 요약해 푸시로 보내드려요.
-                        </p>
-                        <ul className="push-guide-benefits">
-                          <li>새 공지 즉시 알림</li>
-                          <li>이미지 속 핵심 혜택 요약</li>
-                          <li>언제든 끌 수 있어요</li>
-                        </ul>
-                        <button
-                          type="button"
-                          className="glass-btn-primary push-guide-action"
-                          onClick={handleTogglePush}
-                          disabled={isPushLoading}
-                        >
-                          알림 받기
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </section>
-              )}
             </div>
           )}
           <button
@@ -229,5 +144,96 @@ export function Header({
       </div>
     </header>
     </div>
+
+    {/* 헤더의 backdrop-filter/transform 스태킹 컨텍스트에서 분리해 body에 렌더링 */}
+    {pushGuideOpen &&
+      createPortal(
+        <div className="push-guide-backdrop" onClick={() => setPushGuideOpen(false)}>
+          <section
+            className="push-guide glass-panel-strong"
+            role="dialog"
+            aria-modal="true"
+            aria-label="썬데이 메이플 알림 안내"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="push-guide-header">
+              <span className="push-guide-title">
+                {isPushSubscribed ? <BellRingIcon size={16} /> : <BellIcon size={16} />}
+                썬데이 메이플 알림
+              </span>
+              <button
+                type="button"
+                className="secret-chat-close"
+                aria-label="알림 안내 닫기"
+                onClick={() => setPushGuideOpen(false)}
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+            <div className="push-guide-body">
+              {needsIosInstall ? (
+                <>
+                  <p className="push-guide-desc">
+                    iPhone·iPad에서는 홈 화면에 추가한 뒤에만 알림을 받을 수 있어요.
+                  </p>
+                  <ol className="push-guide-steps">
+                    <li>
+                      <span className="push-guide-step-num" aria-hidden="true">1</span>
+                      아래쪽 공유 버튼을 눌러요
+                    </li>
+                    <li>
+                      <span className="push-guide-step-num" aria-hidden="true">2</span>
+                      홈 화면에 추가를 선택해요
+                    </li>
+                    <li>
+                      <span className="push-guide-step-num" aria-hidden="true">3</span>
+                      설치된 앱을 열어 종 버튼을 켜요
+                    </li>
+                  </ol>
+                  <p className="push-guide-note">iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.</p>
+                </>
+              ) : isPushSubscribed ? (
+                <>
+                  <p className="push-guide-desc">
+                    새 썬데이 메이플 공지가 올라오면 핵심 요약과 함께 바로 알려드려요.
+                  </p>
+                  <p className="push-guide-status">
+                    지금 <strong>알림이 켜져 있어요</strong>
+                  </p>
+                  <button
+                    type="button"
+                    className="glass-btn push-guide-action"
+                    onClick={handleTogglePush}
+                    disabled={isPushLoading}
+                  >
+                    알림 끄기
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="push-guide-desc">
+                    매주 금요일 새 공지가 올라오면, 긴 이미지 대신 핵심 혜택만 요약해 푸시로 보내드려요.
+                  </p>
+                  <ul className="push-guide-benefits">
+                    <li>새 공지 즉시 알림</li>
+                    <li>이미지 속 핵심 혜택 요약</li>
+                    <li>언제든 끌 수 있어요</li>
+                  </ul>
+                  <button
+                    type="button"
+                    className="glass-btn-primary push-guide-action"
+                    onClick={handleTogglePush}
+                    disabled={isPushLoading}
+                  >
+                    알림 받기
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
