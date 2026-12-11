@@ -7,7 +7,7 @@ import type { InitialPage } from '../src/page-types.ts';
 import { createHandler } from './handler.ts';
 import type { WorkerEnv } from './handler.ts';
 import { applyMeta, applyOgTagsViaRewriter, featuredEventForPage, ogTagsForPage, pageMetadata, renderSeoData } from './seo.ts';
-import { ensureAiSummary, readCachedAiSummary } from './sync.ts';
+import { readCachedAiSummary } from './sync.ts';
 
 // 배포 버전당 불변이므로 isolate 내에서 HTML 셸을 1회만 조회해 재사용한다.
 let shellPromise: Promise<string> | null = null;
@@ -53,24 +53,9 @@ async function renderPage(
     },
   });
   // 최신 이벤트 + AI 요약 기준 동적 OG 주입 (요약/데이터 없으면 템플릿·정적 태그 폴백)
+  // AI 요약은 공유 시점이 아니라 넥슨 동기화 시점에 생성·캐시된 것만 사용한다.
   const featured = featuredEventForPage(page);
-  let aiSummary = featured ? await readCachedAiSummary(env.SUNDAY_KV, featured) : null;
-  if (!aiSummary && featured && env.GEMINI_API_KEY?.trim()) {
-    // 캐시 미스 시 이 요청에서 요약을 생성해 캐시한다 (이후 요청은 캐시 사용).
-    // 공유 미리보기 수집기의 타임아웃을 고려해 OG 경로에서는 짧은 타임아웃을 쓴다.
-    const model = env.GEMINI_MODEL?.trim();
-    aiSummary = await ensureAiSummary(
-      env.SUNDAY_KV,
-      featured,
-      {
-        apiKey: env.GEMINI_API_KEY.trim(),
-        ...(model ? { model } : {}),
-        fetchTimeoutMs: 6000,
-      },
-      fetch,
-      new Date()
-    );
-  }
+  const aiSummary = featured ? await readCachedAiSummary(env.SUNDAY_KV, featured) : null;
   return applyOgTagsViaRewriter(response, ogTagsForPage(page, aiSummary));
 }
 

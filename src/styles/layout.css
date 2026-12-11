@@ -976,6 +976,57 @@ body::before {
   box-shadow: var(--glass-shadow-dropdown);
 }
 
+/* 새 버전 업데이트 배너 (토스트 위쪽에 고정) */
+@keyframes updateBannerIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.update-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  z-index: 99;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 10px 12px 10px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--toast-bg) 92%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--glass-shadow-dropdown);
+  color: var(--toast-text);
+  font-size: 14px;
+  font-weight: 600;
+  animation: updateBannerIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.update-banner-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand-primary);
+  color: var(--color-text-inverse);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.update-banner-btn:hover {
+  filter: brightness(1.05);
+}
+
 .push-guide {
   border-radius: 16px;
 }

@@ -12,6 +12,7 @@ import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
 import { usePushNotification } from './hooks/usePushNotification.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useToast } from './hooks/useToast.ts';
+import { useSiteUpdate } from './hooks/useSiteUpdate.ts';
 
 type LoadState =
   | { kind: 'loading' }
@@ -30,6 +31,7 @@ export interface AppProps {
 export default function App({ initialPage }: AppProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const { message, toastKey, showToast } = useToast();
+  const updateAvailable = useSiteUpdate();
   const push = usePushNotification(showToast);
   const [state, setState] = useState<LoadState>(() =>
     initialPage?.kind === 'home' ? { kind: 'done', data: initialPage.data } : { kind: 'loading' }
@@ -240,6 +242,18 @@ export default function App({ initialPage }: AppProps = {}) {
           </div>
         </footer>
       </div>
+      {updateAvailable && (
+        <div className="update-banner" role="alert">
+          <span>새 버전이 있어요</span>
+          <button
+            type="button"
+            className="update-banner-btn"
+            onClick={() => window.location.reload()}
+          >
+            새로고침
+          </button>
+        </div>
+      )}
       {message && (
         <div key={toastKey} className="glass-toast" role="status">
           {message}

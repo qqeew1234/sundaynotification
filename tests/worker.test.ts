@@ -17,6 +17,7 @@ import { KV_CACHE_KEY, readCachedSundayEvent } from '../worker/sync.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
 import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
+import { extractBundleAssetPath } from '../src/site-update.ts';
 import type { InitialPage } from '../src/page-types.ts';
 
 const now = new Date('2026-05-25T01:00:00+09:00');
@@ -198,6 +199,15 @@ test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지)
   // 스크롤바가 없는 짧은 페이지: 다 찬 게이지로 보이지 않게 0
   assert.equal(computeScrollProgress(0, 800, 1000), 0);
   assert.equal(computeScrollProgress(0, 1000, 1000), 0);
+});
+
+test('extractBundleAssetPath: 번들 JS 경로 추출, 없으면 null', () => {
+  assert.equal(
+    extractBundleAssetPath('<script type="module" crossorigin src="/assets/index-AbC123.js"></script>'),
+    '/assets/index-AbC123.js'
+  );
+  assert.equal(extractBundleAssetPath('<script src="/src/main.tsx"></script>'), null);
+  assert.equal(extractBundleAssetPath(''), null);
 });
 
 test('nextHeaderVisible: 최상단 표시, 아래 스크롤 숨김, 위 스크롤 표시, 미세 움직임 유지', () => {

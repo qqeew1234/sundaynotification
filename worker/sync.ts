@@ -111,7 +111,7 @@ interface PushSummaryResolution {
 // AI 요약 확보(캐시 우선, 없으면 Gemini 생성 후 캐시 저장).
 // 푸시 발송 여부와 무관하게 공유 미리보기(OG)에도 쓰이므로,
 // 이미 발송된 공지여도 캐시가 없으면 여기서 생성한다.
-export async function ensureAiSummary(
+async function ensureAiSummary(
   pushKv: PushKvStore,
   notice: SundayEventNotice,
   gemini: GeminiConfig | null | undefined,
@@ -161,11 +161,15 @@ async function resolvePushSummaryText(
   notice: SundayEventNotice,
   gemini: GeminiConfig | null | undefined,
   fetchImpl: typeof fetch,
-  now: Date
+  now: Date,
+  ensuredSummary?: CachedAiSummary | null
 ): Promise<PushSummaryResolution> {
   if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
 
-  const ensured = await ensureAiSummary(pushKv, notice, gemini, fetchImpl, now);
+  const ensured =
+    ensuredSummary !== undefined
+      ? ensuredSummary
+      : await ensureAiSummary(pushKv, notice, gemini, fetchImpl, now);
 
   // 이미 알린 공지/이미지 조합이면 발송은 건너뛰지만(notify가 중복 차단),
   // 위에서 OG용 요약을 이미 확보했으므로 그 결과를 그대로 넘긴다.
@@ -297,6 +301,12 @@ export async function syncSundayEventToKv(
     await saveArchivedNotice(kv, result.notice, now);
   }
 
+  // 넥슨 업데이트를 받아온 시점에 AI 요약을 생성·캐시한다 (푸시/공유 미리보기 공용).
+  const ensuredSummary =
+    result.notice && options?.gemini?.apiKey?.trim()
+      ? await ensureAiSummary(kv, result.notice, options.gemini, fetchImpl, now)
+      : undefined;
+
   if (result.notice?.imageUrl && options?.vapid) {
     const pushTarget = options.pushKv ?? (isPushKvStore(kv) ? kv : null);
     if (pushTarget) {
@@ -307,7 +317,8 @@ export async function syncSundayEventToKv(
           result.notice,
           options.gemini,
           fetchImpl,
-          now
+          now,
+          ensuredSummary
         );
       } catch (err) {
         console.error(

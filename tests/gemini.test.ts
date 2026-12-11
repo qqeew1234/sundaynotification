@@ -391,6 +391,18 @@ test('syncSundayEventToKv(Gemini): 이미 알린 공지여도 OG용 요약은 �
   assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
 });
 
+test('syncSundayEventToKv(Gemini): 푸시 설정이 없어도 넥슨 수신 시점에 AI 요약 생성·캐시', async () => {
+  const kv = createMockKv();
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 200, pushStatusQueue: [] };
+
+  await syncSundayEventToKv(kv, 'nexon-k', now, createRoutingFetch(state), {
+    gemini: { apiKey: 'gemini-test-key' },
+  });
+  assert.equal(state.geminiCalls, 1);
+  assert.equal(state.pushCalls, 0);
+  assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
+});
+
 test('syncSundayEventToKv(Gemini): Gemini 500이면 동기화는 완료하되 푸시는 보류 (요약 전 발송 금지)', async () => {
   const kv = createMockKv();
   const vapid = await generateTestVapid();
