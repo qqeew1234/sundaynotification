@@ -111,7 +111,7 @@ interface PushSummaryResolution {
 // AI 요약 확보(캐시 우선, 없으면 Gemini 생성 후 캐시 저장).
 // 푸시 발송 여부와 무관하게 공유 미리보기(OG)에도 쓰이므로,
 // 이미 발송된 공지여도 캐시가 없으면 여기서 생성한다.
-async function ensureAiSummary(
+export async function ensureAiSummary(
   pushKv: PushKvStore,
   notice: SundayEventNotice,
   gemini: GeminiConfig | null | undefined,
