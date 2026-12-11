@@ -1,8 +1,12 @@
+// 업데이트된 서비스 워커가 바로 활성화되도록 (캐시 없이 푸시만 처리하므로 안전)
+self.addEventListener('install', () => {
+  self.skipWaiting?.();
+});
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: '썬데이 메이플',
     body: '새로운 썬데이 메이플 이벤트가 도착했어요!',
-    badge: '/favicon.png',
     image: '',
     url: '/',
     noticeUrl: '',
@@ -23,7 +27,6 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body,
-    badge: payload.badge || '/favicon.png',
     tag: payload.tag || 'sunday-maple',
     renotify: true,
     data: {
@@ -32,6 +35,8 @@ self.addEventListener('push', (event) => {
     },
   };
 
+  // 이미지 썸네일이 있을 때는 icon/badge를 설정하지 않는다.
+  // (설정하면 좌측 앱 아이콘·우측 상단 작은 아이콘이 썸네일과 중복 표시됨)
   if (payload.image && /^https:\/\//i.test(payload.image)) {
     options.image = payload.image;
   } else {

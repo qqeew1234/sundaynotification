@@ -294,6 +294,7 @@ test('buildSundayPushPayload: 요약 유무에 따른 body 조합', () => {
   assert.equal(buildSundayPushPayload(notice).image, notice.imageUrl);
   assert.equal(buildSundayPushPayload(notice).title, '5월 24일(일) 썬데이 메이플');
   assert.equal('icon' in buildSundayPushPayload(notice), false);
+  assert.equal('badge' in buildSundayPushPayload(notice), false);
 });
 
 // ---------- sync.ts 통합 ----------

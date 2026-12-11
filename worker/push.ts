@@ -180,7 +180,6 @@ export function buildSundayPushPayload(notice: SundayEventNotice, summaryText?: 
     title: formatPushTitle(notice.startAt),
     body: summary || '새로운 썬데이 메이플 이벤트가 도착했어요!',
     image: notice.imageUrl,
-    badge: `${SITE_ORIGIN}/favicon.png?v=2`,
     url: `${SITE_ORIGIN}/`,
     noticeUrl: notice.url,
     tag: `sunday-maple-${notice.noticeId}`,
