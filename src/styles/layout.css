@@ -122,7 +122,7 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 10px;
   background: transparent;
   color: inherit;
   display: flex;
@@ -332,7 +332,7 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 12px;
-  border-radius: 9999px;
+  border-radius: 10px;
   background: var(--glass-badge-bg);
   border: 1px solid var(--glass-badge-border);
   color: var(--glass-badge-text);
@@ -446,7 +446,7 @@
 .state-icon {
   width: 56px;
   height: 56px;
-  border-radius: 9999px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -538,7 +538,7 @@
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 12px 20px;
-  border-radius: 9999px;
+  border-radius: 16px;
   font-size: 15px;
   font-weight: 600;
   text-align: center;
@@ -604,7 +604,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-radius: 9999px;
+  border-radius: 16px;
   /* bg-[#0f1423]/45 수준의 투명도 (테마색은 토큰 유지) */
   background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
   backdrop-filter: blur(24px);
@@ -627,13 +627,13 @@
   height: 44px;
   padding: 2px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 10px;
   background: transparent;
   box-shadow: none;
 }
 
 .theme-toggle-btn {
-  border-radius: 50%;
+  border-radius: 10px;
 }
 
 .header-actions {
@@ -646,7 +646,7 @@
   height: 38px;
   min-height: 38px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -668,7 +668,7 @@
 
 .site-nav a {
   padding: 8px 16px;
-  border-radius: 9999px;
+  border-radius: 10px;
   line-height: 1.25;
 }
 
@@ -689,7 +689,7 @@
 .site-nav a[aria-current="page"] {
   color: var(--brand-primary);
   background: var(--glass-badge-bg);
-  border-radius: 9999px;
+  border-radius: 10px;
   font-weight: 600;
 }
 
@@ -698,11 +698,17 @@
 }
 
 .eyebrow {
+  display: inline-flex;
+  align-items: center;
   margin: 0;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--brand-primary) 12%, transparent);
   color: var(--brand-primary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.12em;
+  line-height: 1.3;
   text-transform: uppercase;
 }
 
@@ -740,7 +746,7 @@ body::before {
 .event-panel.glass-card {
   padding: 16px;
   gap: 16px;
-  border-radius: 24px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   /* bg-[#0f1423]/35 수준의 투명도 (테마색은 토큰 유지) */
   background: color-mix(in srgb, var(--glass-bg-strong) 42%, transparent);
@@ -759,8 +765,17 @@ body::before {
 .event-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 10px 14px;
+}
+
+.event-badges {
+  flex-wrap: nowrap;
+}
+
+.event-period-short,
+.event-action-label-short {
+  display: none;
 }
 
 .event-head .event-title {
@@ -780,7 +795,7 @@ body::before {
 .specialist-badge {
   padding: 4px 12px;
   border: 0;
-  border-radius: 9999px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--brand-primary) 15%, transparent);
   color: var(--brand-primary);
   font-size: 12px;
@@ -789,13 +804,13 @@ body::before {
 }
 
 .event-period {
-  padding: 5px 12px;
-  border: 1px solid var(--glass-border-subtle);
-  border-radius: 9999px;
-  background: var(--glass-bg-subtle);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--color-text-subtle);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .event-title {
@@ -811,7 +826,7 @@ body::before {
 .glass-btn-primary {
   min-height: 44px;
   padding: 0 20px;
-  border-radius: 9999px;
+  border-radius: 10px;
   box-shadow: none;
 }
 
@@ -823,7 +838,7 @@ body::before {
 .event-actions .glass-btn-primary {
   min-height: 36px;
   padding: 6px 16px;
-  border-radius: 9999px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--brand-primary) 90%, transparent);
   color: var(--color-text-inverse);
   font-size: 12px;
@@ -839,7 +854,7 @@ body::before {
 .event-actions .glass-btn {
   min-height: 36px;
   padding: 6px 16px;
-  border-radius: 9999px;
+  border-radius: 10px;
   border: 1px solid var(--glass-border-subtle);
   background: var(--glass-bg-subtle);
   color: var(--color-text-default);
@@ -865,7 +880,7 @@ body::before {
   width: 100%;
   margin: 0 auto;
   object-fit: contain;
-  border-radius: 16px;
+  border-radius: 12px;
   border: 1px solid var(--glass-border);
   background: rgb(0 0 0 / 0.2);
   box-shadow: none;
@@ -874,14 +889,14 @@ body::before {
 .showcase-banner {
   padding: 14px 16px;
   border: 1px solid var(--glass-border-subtle);
-  border-radius: 16px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--brand-primary) 8%, transparent);
 }
 
 .state-card,
 .state-card.glass-card {
   padding: 38px 24px;
-  border-radius: 24px;
+  border-radius: 16px;
   border: 1px solid var(--glass-border);
   background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
   box-shadow: var(--glass-shadow-dropdown);
@@ -890,7 +905,7 @@ body::before {
 }
 
 .state-icon {
-  border-radius: 50%;
+  border-radius: 10px;
 }
 
 .app-footer {
@@ -957,26 +972,26 @@ body::before {
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 9999px;
+  border-radius: 16px;
   box-shadow: var(--glass-shadow-dropdown);
 }
 
 .push-guide {
-  border-radius: 22px;
+  border-radius: 16px;
 }
 
 .push-guide-step-num {
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .ios-install-notice {
-  border-radius: 20px;
+  border-radius: 16px;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
 
 .ios-install-close {
-  border-radius: 50%;
+  border-radius: 10px;
 }
 
 .archive-page {
@@ -995,7 +1010,7 @@ body::before {
   display: block;
   margin-bottom: 12px;
   padding: 18px 20px;
-  border-radius: 20px;
+  border-radius: 16px;
   border: 1px solid var(--glass-border);
   background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
   box-shadow: var(--glass-shadow);
@@ -1111,5 +1126,72 @@ body::before {
 
   .event-head .event-actions {
     margin-left: 0;
+  }
+}
+
+/* 모바일 메타 바 1줄 압축 + 상단 세그먼트 탭 50:50 */
+@media (max-width: 767px) {
+  .event-head {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .event-badges {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .specialist-badge {
+    padding: 4px 10px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .event-period {
+    font-size: 13px;
+  }
+
+  .event-period-full,
+  .event-action-label-full {
+    display: none;
+  }
+
+  .event-period-short,
+  .event-action-label-short {
+    display: inline;
+  }
+
+  .event-head .event-actions {
+    margin-left: auto;
+    flex: none;
+    gap: 6px;
+  }
+
+  .event-actions .glass-btn-primary {
+    min-height: 36px;
+    padding: 6px 12px;
+    white-space: nowrap;
+  }
+
+  .event-actions .glass-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .share-label {
+    display: none;
+  }
+
+  .site-nav {
+    flex: 1 1 100%;
+  }
+
+  .site-nav a {
+    flex: 1;
+    text-align: center;
   }
 }

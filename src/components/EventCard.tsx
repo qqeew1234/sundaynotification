@@ -29,6 +29,22 @@ function formatEventPeriod(startAt: string, endAt: string): string {
   return `${start} ~ ${end}`;
 }
 
+function formatShortKoreanDate(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const weekday = WEEKDAYS[new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()];
+  return `${month}.${day} (${weekday})`;
+}
+
+function formatShortEventPeriod(startAt: string, endAt: string): string {
+  const start = formatShortKoreanDate(startAt);
+  const end = formatShortKoreanDate(endAt);
+  if (!start) return formatEventPeriod(startAt, endAt);
+  if (!end || start === end) return start;
+  return `${start} ~ ${end}`;
+}
+
 function isSafeHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\//i.test(rawUrl.trim());
 }
@@ -46,7 +62,8 @@ export function EventCard({ notice, showShowcase, showcase, onShare, headingLeve
         <div className="event-badges">
           <span className="specialist-badge">진행 중</span>
           <span className="glass-pill event-period">
-            {formatEventPeriod(notice.startAt, notice.endAt)}
+            <span className="event-period-full">{formatEventPeriod(notice.startAt, notice.endAt)}</span>
+            <span className="event-period-short">{formatShortEventPeriod(notice.startAt, notice.endAt)}</span>
           </span>
         </div>
         {/* 제목 텍스트는 화면에서 제거하되 h1/h2 의미는 sr-only로 유지 */}
@@ -60,12 +77,13 @@ export function EventCard({ notice, showShowcase, showcase, onShare, headingLeve
               rel="noopener noreferrer"
             >
               <ExternalLinkIcon size={16} />
-              공식 공지 보기
+              <span className="event-action-label-full">공식 공지 보기</span>
+              <span className="event-action-label-short">공지</span>
             </a>
           )}
           <button type="button" className="glass-btn" onClick={() => onShare(notice.title)}>
             <ShareIcon size={16} />
-            공유하기
+            <span className="share-label">공유하기</span>
           </button>
         </div>
       </div>
