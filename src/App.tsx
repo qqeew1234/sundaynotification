@@ -77,12 +77,13 @@ export default function App({ initialPage }: AppProps = {}) {
   );
 
   // AI 요약 + ?notice={noticeId} 링크를 합친 공유 문구를 만든다 — 공식 공지 주소가 아니다.
-  // 안드로이드 카카오톡은 url을 분리해 넘기면 text를 무시하므로 url 속성을 넘기지 않는다.
+  // 안드로이드 카카오톡은 url을 분리해 넘기면 text를 무시하고, title이 있으면
+  // "title - text"로 강제 결합해 중복되므로 { text }만 전달한다.
   const shareLink = async (notice: SundayEventNotice) => {
     const text = buildShareText(notice);
     if (navigator.share) {
       try {
-        await navigator.share({ title: notice.title, text });
+        await navigator.share({ text });
         return;
       } catch (err) {
         // 사용자가 시트를 닫은 경우(AbortError)는 조용히 종료, 그 외 실패는 복사로 폴백

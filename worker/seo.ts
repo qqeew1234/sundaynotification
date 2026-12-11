@@ -10,11 +10,29 @@ export interface PageMetadata {
   image?: string;
 }
 
+const TITLE_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 공유 문구 첫 줄 / OG 제목 / 문서 제목 공용 형식.
+// 날짜가 유효하면 "{M}월 {D}일({요일}) 썬데이 메이플 - 일요일 요정", 없으면 기본값.
+export const SUNDAY_TITLE_DEFAULT = '썬데이 메이플 - 일요일 요정';
+
+export function sundayTitle(startAt?: string | null): string {
+  const match = startAt ? /^(\d{4})-(\d{2})-(\d{2})/.exec(startAt.trim()) : null;
+  if (!match) return SUNDAY_TITLE_DEFAULT;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return SUNDAY_TITLE_DEFAULT;
+  const weekday = TITLE_WEEKDAYS[new Date(Date.UTC(Number(match[1]), month - 1, day)).getUTCDay()];
+  return `${month}월 ${day}일(${weekday}) 썬데이 메이플 - 일요일 요정`;
+}
+
 export function pageMetadata(page: InitialPage): PageMetadata {
+  // <title>/og:title 공통 제목: 대표 공지 날짜 기준 통일 형식, 없으면 기본값.
+  const title = sundayTitle(featuredEventForPage(page)?.startAt);
   if (page.kind === 'event' && page.event) {
     const summary = page.event.summary?.trim();
     return {
-      title: `${page.event.title} | 일요일 요정`,
+      title,
       // 메타 설명(정규식 주입 경로)도 HTMLRewriter 경로와 동일하게 AI 요약을 최우선으로 쓴다.
       description: summary
         ? clampOgDescription(summary)
@@ -25,17 +43,17 @@ export function pageMetadata(page: InitialPage): PageMetadata {
   }
   if (page.kind === 'archive') {
     return {
-      title: '썬데이 메이플 이벤트 모아보기 | 일요일 요정',
+      title,
       description: '현재와 지난 썬데이 메이플 이벤트 공지, 진행 기간과 상세 내용을 모아 확인하세요.',
       canonical: `${SITE_ORIGIN}/events`,
     };
   }
   if (page.kind === 'not-found') {
-    return { title: '이벤트를 찾을 수 없습니다 | 일요일 요정', description: '요청한 썬데이 메이플 이벤트를 찾을 수 없습니다.', canonical: `${SITE_ORIGIN}/` };
+    return { title, description: '요청한 썬데이 메이플 이벤트를 찾을 수 없습니다.', canonical: `${SITE_ORIGIN}/` };
   }
   const homeSummary = page.kind === 'home' ? page.data.notice?.summary?.trim() : undefined;
   return {
-    title: '일요일 요정 - 썬데이 메이플 알리미',
+    title,
     description: homeSummary
       ? clampOgDescription(homeSummary)
       : '이번 주 썬데이 메이플 이벤트 일정과 공지 내용을 확인하고 알림을 받아보세요.',
@@ -123,7 +141,7 @@ export function ogTagsForPage(
   if (!featured) return null;
   const aiText = featured.summary?.trim() || aiSummary?.summary?.trim();
   return {
-    title: `${featured.title} | 일요일 요정`,
+    title: sundayTitle(featured.startAt),
     description: aiText
       ? clampOgDescription(aiText)
       : `${featured.startAt}부터 ${featured.endAt}까지 진행하는 ${featured.title} 이벤트 내용과 공식 공지를 확인하세요.`,

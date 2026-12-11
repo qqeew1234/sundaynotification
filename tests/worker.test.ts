@@ -12,7 +12,7 @@ import {
 } from '../worker/archive.ts';
 import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
 import { CSP_POLICY, DEV_CSP_POLICY, isLocalDevHost } from '../worker/security.ts';
-import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage } from '../worker/seo.ts';
+import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage, sundayTitle } from '../worker/seo.ts';
 import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
@@ -232,20 +232,36 @@ test('nextHeaderVisible: 최상단 표시, 아래 스크롤 숨김, 위 스크�
 
 test('applyMeta: 이벤트 페이지 og/twitter 메타 교체 및 not-found noindex/canonical 제거', () => {
   const eventHtml = applyMeta(SHELL, { kind: 'event', event: sampleNotice(1421, '특별 이벤트'), refreshedAt: now.toISOString() });
-  assert.match(eventHtml, /<title>특별 이벤트 \| 일요일 요정<\/title>/);
+  assert.match(eventHtml, /<title>5월 24일\(일\) 썬데이 메이플 - 일요일 요정<\/title>/);
   assert.match(eventHtml, /rel="canonical" href="https:\/\/sundaynotification\.yunyun\.page\/events\/1421"/);
   assert.match(eventHtml, /property="og:image" content="https:\/\/cdn\.example\.com\/sunday\.png"/);
-  assert.match(eventHtml, /name="twitter:title" content="특별 이벤트 \| 일요일 요정"/);
+  assert.match(eventHtml, /name="twitter:title" content="5월 24일\(일\) 썬데이 메이플 - 일요일 요정"/);
 
   const notFound = applyMeta(SHELL, { kind: 'not-found' });
   assert.doesNotMatch(notFound, /rel="canonical"/);
   assert.match(notFound, /name="robots" content="noindex,follow"/);
+  assert.match(notFound, /<title>썬데이 메이플 - 일요일 요정<\/title>/);
+});
+
+test('sundayTitle: 날짜 기준 통일 제목, 날짜 없으면 기본값', () => {
+  assert.equal(sundayTitle('2026-12-13 00:00'), '12월 13일(일) 썬데이 메이플 - 일요일 요정');
+  assert.equal(sundayTitle('2026-05-24 10:00'), '5월 24일(일) 썬데이 메이플 - 일요일 요정');
+  assert.equal(sundayTitle(''), '썬데이 메이플 - 일요일 요정');
+  assert.equal(sundayTitle(null), '썬데이 메이플 - 일요일 요정');
+  assert.equal(sundayTitle('2026-13-40 10:00'), '썬데이 메이플 - 일요일 요정');
+});
+
+test('index.html 정적 기본 제목: og/title 모두 기본값', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /property="og:title" content="썬데이 메이플 - 일요일 요정"/);
+  assert.match(html, /<title>썬데이 메이플 - 일요일 요정<\/title>/);
 });
 
 test('ogTagsForPage: AI 요약이 있으면 설명에 사용하고 포스터 이미지는 그대로 유지', () => {
   const page = { kind: 'event', event: sampleNotice(1421, '특별 이벤트'), refreshedAt: now.toISOString() } as const;
   const withAi = ogTagsForPage(page, { summary: '코인 100개를 받을 수 있어요.', highlights: ['코인 100개'] });
   assert.equal(withAi?.description, '코인 100개를 받을 수 있어요.');
+  assert.equal(withAi?.title, '5월 24일(일) 썬데이 메이플 - 일요일 요정');
   assert.equal(withAi?.image, 'https://cdn.example.com/sunday.png');
 
   const withoutAi = ogTagsForPage(page, null);
@@ -279,6 +295,8 @@ test('ogTagsForPage/applyMeta: 공지에 실린 summary가 날짜 템플릿보�
     },
   });
   assert.match(homeHtml, /property="og:description" content="공지 요약 문장이에요\."/);
+  assert.match(homeHtml, /<title>5월 24일\(일\) 썬데이 메이플 - 일요일 요정<\/title>/);
+  assert.match(homeHtml, /property="og:title" content="5월 24일\(일\) 썬데이 메이플 - 일요일 요정"/);
 });
 
 test('applyOgTagsViaRewriter: HTMLRewriter 경로로 og:description에 AI 요약 주입', () => {
@@ -319,23 +337,32 @@ test('applyOgTagsViaRewriter: HTMLRewriter 경로로 og:description에 AI 요약
   }
   assert.equal(contents.get('meta[property="og:description"]'), '공지 요약 문장이에요.');
   assert.equal(contents.get('meta[name="twitter:description"]'), '공지 요약 문장이에요.');
+  assert.equal(contents.get('meta[property="og:title"]'), '5월 24일(일) 썬데이 메이플 - 일요일 요정');
+  assert.equal(contents.get('meta[name="twitter:title"]'), '5월 24일(일) 썬데이 메이플 - 일요일 요정');
 });
 
 // ---------- share.ts (공유 문구) ----------
 
-test('buildShareText: 요약 + 빈 줄 + ?notice={id} URL 형식, 없으면 기간 문장으로 폴백', () => {
+test('buildShareText: 제목 + 요약 + 빈 줄 + ?notice={id} URL 3단 형식, 없으면 기간 문장으로 폴백', () => {
   assert.equal(shareUrlForNotice(1421), 'https://sundaynotification.yunyun.page/?notice=1421');
 
   const withSummary = buildShareText(sampleNotice(1421, '특별 이벤트', '코인 100개를 받을 수 있어요.'));
   assert.equal(
     withSummary,
-    '[썬데이 메이플]\n코인 100개를 받을 수 있어요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421'
+    '5월 24일(일) 썬데이 메이플 - 일요일 요정\n코인 100개를 받을 수 있어요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421'
   );
 
   const fallback =
-    '[썬데이 메이플]\n2026-05-24 10:00부터 2026-05-24 23:59까지 진행하는 특별 이벤트 이벤트 내용과 공식 공지를 확인하세요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421';
+    '5월 24일(일) 썬데이 메이플 - 일요일 요정\n2026-05-24 10:00부터 2026-05-24 23:59까지 진행하는 특별 이벤트 이벤트 내용과 공식 공지를 확인하세요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421';
   assert.equal(buildShareText(sampleNotice(1421, '특별 이벤트')), fallback);
   assert.equal(buildShareText(sampleNotice(1421, '특별 이벤트', '   ')), fallback);
+
+  // 날짜가 없으면 첫 줄은 기본 제목
+  const noDate = buildShareText({ ...sampleNotice(1421, '특별 이벤트', '코인 100개를 받을 수 있어요.'), startAt: '' });
+  assert.equal(
+    noDate,
+    '썬데이 메이플 - 일요일 요정\n코인 100개를 받을 수 있어요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421'
+  );
 });
 
 // ---------- worker 엔드포인트 / SSR 라우팅 ----------
@@ -504,7 +531,7 @@ test('GET /events: 아카이브 목록 SSR 라우팅 + 메타 제목', async () 
   const html = await res.text();
   assert.match(html, /data-page-kind="archive"/);
   assert.match(html, /아카이브 공지 제목/);
-  assert.match(html, /<title>썬데이 메이플 이벤트 모아보기 \| 일요일 요정<\/title>/);
+  assert.match(html, /<title>5월 24일\(일\) 썬데이 메이플 - 일요일 요정<\/title>/);
 });
 
 test('GET /: 캐시된 공지 SSR + 초기 데이터 JSON 이스케이프', async () => {
