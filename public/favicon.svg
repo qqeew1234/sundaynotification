@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg-sky" x1="64" y1="16" x2="64" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="bg-tri" x1="64" y1="40" x2="64" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="100%" stop-color="#BAE6FD" />
+    </linearGradient>
+    <linearGradient id="cap-orange" x1="64" y1="26" x2="64" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF921C" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+    <linearGradient id="stem-cream" x1="64" y1="62" x2="64" y2="95" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5E6C8" />
+      <stop offset="100%" stop-color="#FFF7E6" />
+    </linearGradient>
+    <clipPath id="inner-clip">
+      <circle cx="64" cy="64" r="48" />
+    </clipPath>
+  </defs>
+
+  <circle cx="64" cy="64" r="58" fill="#CBEAFF" stroke="#0F1E36" stroke-width="6" />
+
+  <g stroke="#0F1E36" stroke-width="5" stroke-linecap="butt">
+    <line x1="64" y1="6" x2="64" y2="16" />
+    <line x1="64" y1="112" x2="64" y2="122" />
+    <line x1="6" y1="64" x2="16" y2="64" />
+    <line x1="112" y1="64" x2="122" y2="64" />
+  </g>
+
+  <g clip-path="url(#inner-clip)">
+    <circle cx="64" cy="64" r="48" fill="url(#bg-sky)" />
+    <path d="M 16 40 L 22.4 40 L 64 112 L 16 112 Z" fill="#38BDF8" />
+    <path d="M 105.6 40 L 112 40 L 112 112 L 64 112 Z" fill="#22D3EE" />
+    <polygon points="22.4,40 105.6,40 64,112" fill="url(#bg-tri)" />
+  </g>
+
+  <circle cx="64" cy="64" r="48" stroke="#0F1E36" stroke-width="5" />
+  <polygon
+    points="22.4,40 105.6,40 64,112"
+    stroke="#0F1E36"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+
+  <g fill="#7DD3FC" stroke="#0F1E36" stroke-width="4.5">
+    <circle cx="22.4" cy="40" r="6" />
+    <circle cx="105.6" cy="40" r="6" />
+    <circle cx="64" cy="112" r="6" />
+  </g>
+
+  <path
+    d="M 44 62 C 41 72, 39 84, 44 90 C 49 95, 79 95, 84 90 C 89 84, 87 72, 84 62 Z"
+    fill="url(#stem-cream)"
+    stroke="#0F1E36"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 44 66 Q 64 74 84 66 L 84 71 Q 64 79 44 71 Z"
+    fill="#D6B98C"
+    opacity="0.65"
+  />
+  <path
+    d="M 64 26 C 52 26, 47 34, 42 42 C 37 49, 31 53, 32 59 C 33 65, 45 69, 64 69 C 83 69, 95 65, 96 59 C 97 53, 91 49, 86 42 C 81 34, 76 26, 64 26 Z"
+    fill="url(#cap-orange)"
+    stroke="#0F1E36"
+    stroke-width="5"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 54 33 C 50 37, 46 43, 43 48"
+    stroke="#FFD08A"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    opacity="0.7"
+  />
+</svg>

@@ -109,7 +109,7 @@ export function Header({
             aria-label="숨겨진 메시지 보기"
             onClick={showSecretMessage}
           >
-            <img src="/favicon.png?v=2" alt="" className="brand-mark-img" width={44} height={44} />
+            <img src="/favicon.svg" alt="" className="brand-mark-img" width={44} height={44} />
           </button>
           <div className="brand-text">
             <p className="brand-title">일요일 요정</p>
