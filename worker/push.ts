@@ -1,4 +1,5 @@
 import { buildPushPayload } from '@block65/webcrypto-web-push';
+import { parseYmd } from './date-format.ts';
 import type { SundayEventNotice } from './nexon.ts';
 import { SITE_ORIGIN } from './seo.ts';
 
@@ -163,15 +164,10 @@ export async function isAlreadyNotified(
   }
 }
 
-const PUSH_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
 function formatPushTitle(startAt: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(startAt.trim());
-  if (!match) return '썬데이 메이플';
-  const [, year, month, day] = match;
-  const weekday =
-    PUSH_WEEKDAYS[new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()];
-  return `${Number(month)}월 ${Number(day)}일(${weekday}) 썬데이 메이플`;
+  const parsed = parseYmd(startAt);
+  if (!parsed) return '썬데이 메이플';
+  return `${parsed.month}월 ${parsed.day}일(${parsed.weekday}) 썬데이 메이플`;
 }
 
 export function buildSundayPushPayload(notice: SundayEventNotice, summaryText?: string | null) {

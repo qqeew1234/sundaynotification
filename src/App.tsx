@@ -3,13 +3,14 @@ import { formatKstDateTime } from '../worker/nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from '../worker/nexon.ts';
 import { buildShareText } from './share.ts';
 import type { InitialPage } from './page-types.ts';
-import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
 import { EventCard } from './components/EventCard.tsx';
 import { Header } from './components/Header.tsx';
+import { IosInstallGuideModal } from './components/IosInstallGuideModal.tsx';
 import { IosInstallNotice } from './components/IosInstallNotice.tsx';
 import { ScrollProgress } from './components/ScrollProgress.tsx';
 import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
+import { usePwaInstall } from './hooks/usePwaInstall.ts';
 import { usePushNotification } from './hooks/usePushNotification.ts';
 import { useTheme } from './hooks/useTheme.ts';
 import { useToast } from './hooks/useToast.ts';
@@ -33,6 +34,8 @@ export default function App({ initialPage }: AppProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const { message, toastKey, showToast } = useToast();
   const updateAvailable = useSiteUpdate();
+  // beforeinstallprompt 리스너를 서비스워커 등록(푸시 훅)보다 먼저 붙인다.
+  const pwaInstall = usePwaInstall();
   const push = usePushNotification(showToast);
   const [state, setState] = useState<LoadState>(() =>
     initialPage?.kind === 'home' ? { kind: 'done', data: initialPage.data } : { kind: 'loading' }
@@ -125,10 +128,7 @@ export default function App({ initialPage }: AppProps = {}) {
       <>
         <EventCard
           notice={initialPage.event}
-          showShowcase={false}
-          showcase={{ title: '', dateText: '' }}
           onShare={(notice) => void shareLink(notice)}
-          headingLevel={1}
         />
         <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
       </>
@@ -174,10 +174,7 @@ export default function App({ initialPage }: AppProps = {}) {
       body = (
         <EventCard
           notice={data.notice}
-          showShowcase={data.showShowcase}
-          showcase={data.showcase}
           onShare={(notice) => void shareLink(notice)}
-          headingLevel={1}
         />
       );
     } else {
@@ -185,8 +182,6 @@ export default function App({ initialPage }: AppProps = {}) {
         <EmptyState
           title="진행 중인 썬데이 메이플 이벤트가 없습니다."
           description="매주 금요일 오전 10시에 발표 됩니다"
-          showShowcase={data.showShowcase}
-          showcase={data.showcase}
         />
       );
     }
@@ -195,7 +190,6 @@ export default function App({ initialPage }: AppProps = {}) {
   return (
     <>
       <ScrollProgress />
-      <AmbientBackground />
       <div className="app-shell">
         <div className="app-container">
           <Header
@@ -214,10 +208,15 @@ export default function App({ initialPage }: AppProps = {}) {
             isPushSubscribed={push.isSubscribed}
             isPushLoading={push.isLoading}
             onTogglePush={() => void push.togglePush()}
+            showInstallButton={pwaInstall.canInstall}
+            onInstall={() => void pwaInstall.promptInstall()}
           />
           <main className={`main-column page-${initialPage?.kind ?? 'home'}`}>
             {(!initialPage || initialPage.kind === 'home') && push.needsIosInstall && !iosNoticeDismissed && (
-              <IosInstallNotice onClose={() => setIosNoticeDismissed(true)} />
+              <IosInstallNotice
+                onClose={() => setIosNoticeDismissed(true)}
+                onInstall={() => void pwaInstall.promptInstall()}
+              />
             )}
             {body}
           </main>
@@ -250,6 +249,7 @@ export default function App({ initialPage }: AppProps = {}) {
           </button>
         </div>
       )}
+      <IosInstallGuideModal open={pwaInstall.isIosGuideOpen} onClose={pwaInstall.closeIosGuide} />
       {message && (
         <div key={toastKey} className="glass-toast" role="status">
           {message}

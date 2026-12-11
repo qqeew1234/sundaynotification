@@ -35,12 +35,9 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  // 이미지 썸네일이 있을 때는 icon/badge를 설정하지 않는다.
-  // (설정하면 좌측 앱 아이콘·우측 상단 작은 아이콘이 썸네일과 중복 표시됨)
+  // 유효한 https 이미지 썸네일이 있을 때만 image를 설정한다.
   if (payload.image && /^https:\/\//i.test(payload.image)) {
     options.image = payload.image;
-  } else {
-    options.icon = payload.icon || '/favicon.png';
   }
 
   event.waitUntil(self.registration.showNotification(payload.title, options));

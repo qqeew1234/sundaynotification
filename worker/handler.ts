@@ -1,4 +1,3 @@
-import { SHOWCASE_INFO, shouldShowShowcase } from './nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { getArchivedNotice, listArchivedNotices, refreshDueArchivedNotices, saveArchivedNotice } from './archive.ts';
 import type { InitialPage } from '../src/page-types.ts';
@@ -106,8 +105,6 @@ function emptyBody(
     status,
     notice: null,
     summary: null,
-    showShowcase: shouldShowShowcase(now),
-    showcase: SHOWCASE_INFO,
     fetchedAt: now.toISOString(),
     error,
   };

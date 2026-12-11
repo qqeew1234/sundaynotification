@@ -1,24 +1,16 @@
 import DOMPurify from 'dompurify';
-import type { ShowcaseInfo, SundayEventNotice } from '../../worker/nexon.ts';
+import { parseYmd } from '../../worker/date-format.ts';
+import type { SundayEventNotice } from '../../worker/nexon.ts';
 import { ExternalLinkIcon, ShareIcon } from './icons.tsx';
-import { ShowcaseBanner } from './ShowcaseBanner.tsx';
 
 interface EventCardProps {
   notice: SundayEventNotice;
-  showShowcase: boolean;
-  showcase: ShowcaseInfo;
   onShare: (notice: SundayEventNotice) => void;
-  headingLevel?: 1 | 2;
 }
 
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
 function formatKoreanDate(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
-  if (!match) return null;
-  const [, year, month, day] = match;
-  const weekday = WEEKDAYS[new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()];
-  return `${year}년 ${Number(month)}월 ${Number(day)}일 (${weekday})`;
+  const parsed = parseYmd(value);
+  return parsed ? `${parsed.year}년 ${parsed.month}월 ${parsed.day}일 (${parsed.weekday})` : null;
 }
 
 function formatEventPeriod(startAt: string, endAt: string): string {
@@ -30,11 +22,8 @@ function formatEventPeriod(startAt: string, endAt: string): string {
 }
 
 function formatShortKoreanDate(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
-  if (!match) return null;
-  const [, year, month, day] = match;
-  const weekday = WEEKDAYS[new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()];
-  return `${month}.${day} (${weekday})`;
+  const parsed = parseYmd(value);
+  return parsed ? `${parsed.month}.${parsed.day} (${parsed.weekday})` : null;
 }
 
 function formatShortEventPeriod(startAt: string, endAt: string): string {
@@ -49,25 +38,24 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\//i.test(rawUrl.trim());
 }
 
-export function EventCard({ notice, showShowcase, showcase, onShare, headingLevel = 2 }: EventCardProps) {
+export function EventCard({ notice, onShare }: EventCardProps) {
   const safeUrl = isSafeHttpUrl(notice.url) ? notice.url : '';
   const sanitizedContents = typeof window === 'undefined'
     ? notice.contentsHtml
     : DOMPurify.sanitize(notice.contentsHtml, { USE_PROFILES: { html: true } });
-  const Title = headingLevel === 1 ? 'h1' : 'h2';
 
   return (
     <article className="event-panel glass-card">
       <div className="event-head">
         <div className="event-badges">
           <span className="specialist-badge">진행 중</span>
-          <span className="glass-pill event-period">
+          <span className="event-period">
             <span className="event-period-full">{formatEventPeriod(notice.startAt, notice.endAt)}</span>
             <span className="event-period-short">{formatShortEventPeriod(notice.startAt, notice.endAt)}</span>
           </span>
         </div>
-        {/* 제목 텍스트는 화면에서 제거하되 h1/h2 의미는 sr-only로 유지 */}
-        <Title className="sr-only">{notice.title}</Title>
+        {/* 제목 텍스트는 화면에서 제거하되 h1 의미는 sr-only로 유지 */}
+        <h1 className="sr-only">{notice.title}</h1>
         <div className="event-actions">
           {safeUrl && (
             <a
@@ -87,7 +75,6 @@ export function EventCard({ notice, showShowcase, showcase, onShare, headingLeve
           </button>
         </div>
       </div>
-      {showShowcase && <ShowcaseBanner showcase={showcase} />}
       <div
         className="event-content"
         dangerouslySetInnerHTML={{ __html: sanitizedContents }}

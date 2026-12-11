@@ -17,6 +17,7 @@ import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worke
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
+import { isStandaloneDisplay, resolvePwaInstallAvailability } from '../src/pwa-install.ts';
 import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
 import { extractBundleAssetPath } from '../src/site-update.ts';
 import type { InitialPage } from '../src/page-types.ts';
@@ -199,6 +200,43 @@ test('isIosNonStandaloneDevice: iOS 탭=true, 설치된 웹앱=false, iPadOS 데
   assert.equal(isIosNonStandaloneDevice(androidChrome, 5, false), false);
 });
 
+test('resolvePwaInstallAvailability: standalone 숨김, Chromium 프롬프트 우선, iOS 안내, 그 외 숨김', () => {
+  assert.equal(isStandaloneDisplay(true, undefined), true);
+  assert.equal(isStandaloneDisplay(false, true), true);
+  assert.equal(isStandaloneDisplay(false, false), false);
+  assert.equal(isStandaloneDisplay(false, undefined), false);
+
+  // 이미 PWA로 실행 중이면 설치 수단이 있어도 숨긴다
+  assert.equal(
+    resolvePwaInstallAvailability({ isStandalone: true, isIosNonStandalone: true, hasDeferredPrompt: true }),
+    'hidden'
+  );
+  assert.equal(
+    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: false, hasDeferredPrompt: true }),
+    'chromium'
+  );
+  assert.equal(
+    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: true, hasDeferredPrompt: false }),
+    'ios'
+  );
+  // Chromium 프롬프트가 있으면 iOS 안내보다 우선한다
+  assert.equal(
+    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: true, hasDeferredPrompt: true }),
+    'chromium'
+  );
+  assert.equal(
+    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: false, hasDeferredPrompt: false }),
+    'hidden'
+  );
+});
+
+test('index.html apple-touch-icon: 투명 favicon이 아닌 배경이 채워진 아이콘을 가리킴', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<link rel="apple-touch-icon" sizes="512x512" href="\/icon-maskable-512\.png" \/>/);
+  const line = html.split('\n').find((l) => l.includes('apple-touch-icon')) ?? '';
+  assert.doesNotMatch(line, /favicon/);
+});
+
 test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {
   assert.equal(computeScrollProgress(0, 2000, 1000), 0);
   assert.equal(computeScrollProgress(500, 2000, 1000), 0.5);
@@ -289,14 +327,38 @@ test('ogTagsForPage/applyMeta: 공지에 실린 summary가 날짜 템플릿보�
       status: 'ok',
       notice: eventWithSummary,
       summary: '공지 요약 문장이에요.',
-      showShowcase: false,
-      showcase: { title: '', dateText: '' },
       fetchedAt: now.toISOString(),
     },
   });
   assert.match(homeHtml, /property="og:description" content="공지 요약 문장이에요\."/);
   assert.match(homeHtml, /<title>5월 24일\(일\) 썬데이 메이플 - 일요일 요정<\/title>/);
   assert.match(homeHtml, /property="og:title" content="5월 24일\(일\) 썬데이 메이플 - 일요일 요정"/);
+});
+
+test('ogTagsForPage/applyMeta: 지난 썬데이 아카이브 설명은 정적 문구로 통일', () => {
+  const page: Extract<InitialPage, { kind: 'archive' }> = {
+    kind: 'archive',
+    events: [sampleNotice(1421, '지난 이벤트', '아카이브 요약은 설명에 쓰지 않아요.')],
+  };
+
+  assert.equal(
+    ogTagsForPage(page, { summary: '전달 인자 요약도 쓰지 않아요.' })?.description,
+    '지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요.'
+  );
+
+  const archiveHtml = applyMeta(SHELL, page);
+  assert.match(
+    archiveHtml,
+    /name="description" content="지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요\."/
+  );
+  assert.match(
+    archiveHtml,
+    /property="og:description" content="지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요\."/
+  );
+  assert.match(
+    archiveHtml,
+    /name="twitter:description" content="지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요\."/
+  );
 });
 
 test('applyOgTagsViaRewriter: HTMLRewriter 경로로 og:description에 AI 요약 주입', () => {

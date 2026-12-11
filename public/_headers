@@ -21,3 +21,6 @@
 
 /favicon*.png
   Cache-Control: public, max-age=86400
+
+/icon-maskable-*.png
+  Cache-Control: public, max-age=86400

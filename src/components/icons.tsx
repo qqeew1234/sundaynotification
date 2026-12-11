@@ -64,13 +64,6 @@ export const ExternalLinkIcon = ({ size }: IconProps) => (
   </Svg>
 );
 
-export const CopyIcon = ({ size }: IconProps) => (
-  <Svg size={size}>
-    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-  </Svg>
-);
-
 export const ShareIcon = ({ size }: IconProps) => (
   <Svg size={size}>
     <path d="M12 15V3" />
@@ -79,17 +72,24 @@ export const ShareIcon = ({ size }: IconProps) => (
   </Svg>
 );
 
-export const CalendarIcon = ({ size }: IconProps) => (
-  <Svg size={size}>
-    <rect width="18" height="18" x="3" y="4" rx="2" />
-    <path d="M16 2v4M8 2v4M3 10h18" />
-  </Svg>
-);
-
 export const AlertCircleIcon = ({ size }: IconProps) => (
   <Svg size={size}>
     <circle cx="12" cy="12" r="10" />
     <path d="M12 8v4M12 16h.01" />
+  </Svg>
+);
+
+export const DownloadIcon = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M12 15V3" />
+  </Svg>
+);
+
+export const PlusIcon = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M12 5v14M5 12h14" />
   </Svg>
 );
 

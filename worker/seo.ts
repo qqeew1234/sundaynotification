@@ -1,4 +1,5 @@
 import type { InitialPage } from '../src/page-types.ts';
+import { parseYmd } from './date-format.ts';
 import type { SundayEventNotice } from './nexon.ts';
 
 export const SITE_ORIGIN = 'https://sundaynotification.yunyun.page';
@@ -10,20 +11,16 @@ export interface PageMetadata {
   image?: string;
 }
 
-const TITLE_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const ARCHIVE_PAGE_DESCRIPTION = '지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요.';
 
 // 공유 문구 첫 줄 / OG 제목 / 문서 제목 공용 형식.
 // 날짜가 유효하면 "{M}월 {D}일({요일}) 썬데이 메이플 - 일요일 요정", 없으면 기본값.
 export const SUNDAY_TITLE_DEFAULT = '썬데이 메이플 - 일요일 요정';
 
 export function sundayTitle(startAt?: string | null): string {
-  const match = startAt ? /^(\d{4})-(\d{2})-(\d{2})/.exec(startAt.trim()) : null;
-  if (!match) return SUNDAY_TITLE_DEFAULT;
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return SUNDAY_TITLE_DEFAULT;
-  const weekday = TITLE_WEEKDAYS[new Date(Date.UTC(Number(match[1]), month - 1, day)).getUTCDay()];
-  return `${month}월 ${day}일(${weekday}) 썬데이 메이플 - 일요일 요정`;
+  const parsed = parseYmd(startAt);
+  if (!parsed) return SUNDAY_TITLE_DEFAULT;
+  return `${parsed.month}월 ${parsed.day}일(${parsed.weekday}) 썬데이 메이플 - 일요일 요정`;
 }
 
 export function pageMetadata(page: InitialPage): PageMetadata {
@@ -44,7 +41,7 @@ export function pageMetadata(page: InitialPage): PageMetadata {
   if (page.kind === 'archive') {
     return {
       title,
-      description: '지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요.',
+      description: ARCHIVE_PAGE_DESCRIPTION,
       canonical: `${SITE_ORIGIN}/events`,
     };
   }
@@ -112,7 +109,7 @@ export interface OgTags {
   url: string;
 }
 
-// 공유 미리보기의 대표 이벤트: 홈 최신 공지 / 상세 이벤트 / 모아보기 최신 1건.
+// 공유 미리보기의 대표 이벤트: 홈 최신 공지 / 상세 이벤트 / 지난 썬데이 최신 1건.
 export function featuredEventForPage(page: InitialPage): SundayEventNotice | null {
   if (page.kind === 'event') return page.event;
   if (page.kind === 'home') return page.data.notice ?? null;
@@ -132,6 +129,7 @@ function clampOgDescription(text: string): string {
 // 공유 미리보기(OG/Twitter Card)용 동적 태그 값.
 // 대표 이벤트가 있으면 제목·포스터와 함께, AI 요약이 있으면 그 요약문을 설명으로 사용한다.
 // 요약 출처 우선순위: 공지에 실린 summary(handler가 KV 캐시에서 채움) → aiSummary 인자(KV 직접 조회) → 기간 템플릿.
+// 단, 지난 썬데이 아카이브는 meta description과 동일하게 정적 설명을 사용한다.
 // 대표 이벤트 자체가 없으면 null을 반환해 정적 기본 OG 태그(index.html)로 폴백한다.
 export function ogTagsForPage(
   page: InitialPage,
@@ -139,6 +137,14 @@ export function ogTagsForPage(
 ): OgTags | null {
   const featured = featuredEventForPage(page);
   if (!featured) return null;
+  if (page.kind === 'archive') {
+    return {
+      title: sundayTitle(featured.startAt),
+      description: ARCHIVE_PAGE_DESCRIPTION,
+      image: featured.imageUrl || undefined,
+      url: pageMetadata(page).canonical,
+    };
+  }
   const aiText = featured.summary?.trim() || aiSummary?.summary?.trim();
   return {
     title: sundayTitle(featured.startAt),

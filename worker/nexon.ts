@@ -1,5 +1,4 @@
 const API_BASE = 'https://open.api.nexon.com/maplestory/v1';
-const SHOWCASE_LIMIT = Date.parse('2026-06-14T00:00:00+09:00');
 const DETAIL_FALLBACK = '상세 내용을 불러올 수 없습니다.';
 const FETCH_TIMEOUT_MS = 15_000;
 
@@ -22,11 +21,6 @@ export interface EventDetailResponse {
   contents?: string;
 }
 
-export interface ShowcaseInfo {
-  title: string;
-  dateText: string;
-}
-
 export interface SundayEventNotice {
   noticeId: number;
   title: string;
@@ -46,16 +40,9 @@ export interface SundayEventApiResponse {
   notice: SundayEventNotice | null;
   // notice와 동일한 AI 요약의 최상위 미러. 공지 없음/요약 없음이면 null.
   summary: string | null;
-  showShowcase: boolean;
-  showcase: ShowcaseInfo;
   fetchedAt: string;
   error?: string;
 }
-
-export const SHOWCASE_INFO: ShowcaseInfo = {
-  title: "[2026 SUMMER SHOWCASE 'OVERDRIVE']",
-  dateText: '일시: 2026년 6월 13일 (토) 오후 4시',
-};
 
 export function filterSundayEvents(notices: EventNotice[], now: Date): EventNotice[] {
   return notices.filter(
@@ -85,10 +72,6 @@ export function getKstDateString(now: Date): string {
   const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
   const p = (v: number) => String(v).padStart(2, '0');
   return `${kst.getUTCFullYear()}-${p(kst.getUTCMonth() + 1)}-${p(kst.getUTCDate())}`;
-}
-
-export function shouldShowShowcase(now: Date): boolean {
-  return now.getTime() < SHOWCASE_LIMIT;
 }
 
 export function sanitizeUrl(rawUrl: string): string {
@@ -256,8 +239,6 @@ export async function fetchSundayEvent(
     notice,
     // Nexon 응답에는 요약이 없다. sync가 KV 캐시의 AI 요약을 채워 넣는다.
     summary: null,
-    showShowcase: shouldShowShowcase(now),
-    showcase: SHOWCASE_INFO,
     fetchedAt: now.toISOString(),
   };
 }

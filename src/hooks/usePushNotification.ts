@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isIosNonStandaloneDevice } from '../ios-install.ts';
+import { isStandaloneDisplay } from '../pwa-install.ts';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -16,8 +17,10 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 function isIosNonStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   const nav = window.navigator as Navigator & { standalone?: boolean };
-  const isStandalone =
-    window.matchMedia('(display-mode: standalone)').matches || nav.standalone === true;
+  const isStandalone = isStandaloneDisplay(
+    window.matchMedia('(display-mode: standalone)').matches,
+    nav.standalone
+  );
   return isIosNonStandaloneDevice(nav.userAgent, nav.maxTouchPoints ?? 0, isStandalone);
 }
 

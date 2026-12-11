@@ -1,9 +1,7 @@
 import {
-  SHOWCASE_INFO,
   extractImageUrls,
   fetchSundayEvent,
   getKstDateString,
-  shouldShowShowcase,
 } from './nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
@@ -288,8 +286,6 @@ export function toApiResponse(
     status: 'ok',
     notice: summary && activeNotice ? { ...activeNotice, summary } : activeNotice,
     summary,
-    showShowcase: shouldShowShowcase(now),
-    showcase: SHOWCASE_INFO,
     fetchedAt: cached.fetchedAt,
   };
 }

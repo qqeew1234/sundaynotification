@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nextHeaderVisible } from '../scroll-progress.ts';
-import { BellIcon, BellRingIcon, CloseIcon, MoonIcon, SunIcon } from './icons.tsx';
+import { IosInstallSteps } from './IosInstallGuideModal.tsx';
+import { BellIcon, BellRingIcon, CloseIcon, DownloadIcon, MoonIcon, SunIcon } from './icons.tsx';
 
 const SECRET_MESSAGES = ['♥유진님 사랑해♥', '♥정말루 사랑해♥', '♥세상에서 제일 사랑해♥'];
 
@@ -15,6 +16,9 @@ interface HeaderProps {
   isPushSubscribed: boolean;
   isPushLoading: boolean;
   onTogglePush: () => void;
+  // PWA 설치 가능(Chromium 프롬프트 준비 완료)하거나 iOS Safari일 때만 노출한다.
+  showInstallButton?: boolean;
+  onInstall?: () => void;
 }
 
 export function Header({
@@ -27,6 +31,8 @@ export function Header({
   isPushSubscribed,
   isPushLoading,
   onTogglePush,
+  showInstallButton = false,
+  onInstall,
 }: HeaderProps) {
   const [pushGuideOpen, setPushGuideOpen] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
@@ -74,6 +80,20 @@ export function Header({
     setPushGuideOpen(false);
   };
 
+  // 알림 모달을 닫고 설치를 실행한다 (Chromium 네이티브 프롬프트 / iOS 안내 모달).
+  // 같은 클릭 핸들러에서 동기 호출하므로 prompt()의 사용자 활성화 조건을 충족한다.
+  const handleInstall = () => {
+    setPushGuideOpen(false);
+    onInstall?.();
+  };
+
+  const installAction = showInstallButton && onInstall ? (
+    <button type="button" className="glass-btn push-guide-action" onClick={handleInstall}>
+      <DownloadIcon size={16} />
+      앱으로 설치
+    </button>
+  ) : null;
+
   return (
     <>
     <div
@@ -114,6 +134,18 @@ export function Header({
         </nav>
 
         <div className="header-actions">
+          {showInstallButton && onInstall && (
+            <button
+              type="button"
+              className="glass-btn install-btn"
+              onClick={handleInstall}
+              aria-label="앱으로 설치"
+              title="앱으로 설치"
+            >
+              <DownloadIcon size={18} />
+              <span className="install-btn-label">앱으로 설치</span>
+            </button>
+          )}
           {showPushButton && (
             <div className="push-anchor">
               <button
@@ -176,20 +208,7 @@ export function Header({
                   <p className="push-guide-desc">
                     iPhone·iPad에서는 홈 화면에 추가한 뒤에만 알림을 받을 수 있어요.
                   </p>
-                  <ol className="push-guide-steps">
-                    <li>
-                      <span className="push-guide-step-num" aria-hidden="true">1</span>
-                      아래쪽 공유 버튼을 눌러요
-                    </li>
-                    <li>
-                      <span className="push-guide-step-num" aria-hidden="true">2</span>
-                      홈 화면에 추가를 선택해요
-                    </li>
-                    <li>
-                      <span className="push-guide-step-num" aria-hidden="true">3</span>
-                      설치된 앱을 열어 종 버튼을 켜요
-                    </li>
-                  </ol>
+                  <IosInstallSteps />
                   <p className="push-guide-note">iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.</p>
                 </>
               ) : isPushSubscribed ? (
@@ -208,6 +227,7 @@ export function Header({
                   >
                     알림 끄기
                   </button>
+                  {installAction}
                 </>
               ) : (
                 <>
@@ -227,6 +247,7 @@ export function Header({
                   >
                     알림 받기
                   </button>
+                  {installAction}
                 </>
               )}
             </div>

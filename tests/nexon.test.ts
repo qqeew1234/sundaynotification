@@ -9,7 +9,6 @@ import {
   pickLatestSundayEvent,
   sanitizeNoticeHtml,
   sanitizeUrl,
-  shouldShowShowcase,
 } from '../worker/nexon.ts';
 import type { EventNotice, SundayEventNotice } from '../worker/nexon.ts';
 import {
@@ -105,11 +104,6 @@ test('썬데이/일요일 필터링과 만료 제외', () => {
 test('가장 최근 시작한 이벤트 선택', () => {
   assert.equal(pickLatestSundayEvent(notices, now)?.notice_id, 2);
   assert.equal(pickLatestSundayEvent([], now), null);
-});
-
-test('쇼케이스 노출 기준 (2026-06-14 00:00 KST)', () => {
-  assert.equal(shouldShowShowcase(new Date('2026-06-13T14:59:59Z')), true);
-  assert.equal(shouldShowShowcase(new Date('2026-06-13T15:00:00Z')), false);
 });
 
 test('KST 날짜/시간 포맷', () => {

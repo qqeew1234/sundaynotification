@@ -4,8 +4,8 @@
   "description": "이번 주 썬데이 메이플 이벤트를 한눈에 확인하고 알림을 받아보세요.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0e1322",
-  "theme_color": "#0e1322",
+  "background_color": "#141b3d",
+  "theme_color": "#141b3d",
   "icons": [
     {
       "src": "/favicon-192.png?v=2",
