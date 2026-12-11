@@ -12,4 +12,13 @@
     window.__pwaDeferredPrompt = null;
     window.dispatchEvent(new CustomEvent('pwa:app-installed'));
   });
+  // 서비스 워커 등록: 푸시 미지원 브라우저(삼성 인터넷 등)에서도 fetch 핸들러가
+  // 설치 가능성 판정에 잡히도록 여기서도 등록한다 (푸시 훅 등록과 중복돼도 무해).
+  if ('serviceWorker' in navigator) {
+    var registerSw = function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    };
+    if (document.readyState === 'complete') registerSw();
+    else window.addEventListener('load', registerSw);
+  }
 })();

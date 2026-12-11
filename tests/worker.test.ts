@@ -17,7 +17,11 @@ import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worke
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
-import { isStandaloneDisplay, resolvePwaInstallAvailability } from '../src/pwa-install.ts';
+import {
+  isAndroidMobileBrowserDevice,
+  isStandaloneDisplay,
+  resolvePwaInstallAvailability,
+} from '../src/pwa-install.ts';
 import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
 import { extractBundleAssetPath } from '../src/site-update.ts';
 import type { InitialPage } from '../src/page-types.ts';
@@ -200,34 +204,82 @@ test('isIosNonStandaloneDevice: iOS 탭=true, 설치된 웹앱=false, iPadOS 데
   assert.equal(isIosNonStandaloneDevice(androidChrome, 5, false), false);
 });
 
-test('resolvePwaInstallAvailability: standalone 숨김, Chromium 프롬프트 우선, iOS 안내, 그 외 숨김', () => {
+test('resolvePwaInstallAvailability: standalone 숨김, Chromium 우선, iOS, Android fallback, 그 외 숨김', () => {
   assert.equal(isStandaloneDisplay(true, undefined), true);
   assert.equal(isStandaloneDisplay(false, true), true);
   assert.equal(isStandaloneDisplay(false, false), false);
   assert.equal(isStandaloneDisplay(false, undefined), false);
 
+  const base = { isStandalone: false, isIosNonStandalone: false, isAndroidMobileBrowser: false, hasDeferredPrompt: false };
+
   // 이미 PWA로 실행 중이면 설치 수단이 있어도 숨긴다
   assert.equal(
-    resolvePwaInstallAvailability({ isStandalone: true, isIosNonStandalone: true, hasDeferredPrompt: true }),
+    resolvePwaInstallAvailability({ ...base, isStandalone: true, isIosNonStandalone: true, isAndroidMobileBrowser: true, hasDeferredPrompt: true }),
     'hidden'
   );
   assert.equal(
-    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: false, hasDeferredPrompt: true }),
+    resolvePwaInstallAvailability({ ...base, hasDeferredPrompt: true }),
     'chromium'
   );
   assert.equal(
-    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: true, hasDeferredPrompt: false }),
+    resolvePwaInstallAvailability({ ...base, isIosNonStandalone: true }),
     'ios'
   );
   // Chromium 프롬프트가 있으면 iOS 안내보다 우선한다
   assert.equal(
-    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: true, hasDeferredPrompt: true }),
+    resolvePwaInstallAvailability({ ...base, isIosNonStandalone: true, hasDeferredPrompt: true }),
     'chromium'
   );
+  // Android 모바일은 프롬프트가 아직 없어도 fallback으로 버튼을 노출한다
   assert.equal(
-    resolvePwaInstallAvailability({ isStandalone: false, isIosNonStandalone: false, hasDeferredPrompt: false }),
-    'hidden'
+    resolvePwaInstallAvailability({ ...base, isAndroidMobileBrowser: true }),
+    'fallback'
   );
+  // 프롬프트가 도착하면 fallback보다 네이티브 프롬프트가 우선한다
+  assert.equal(
+    resolvePwaInstallAvailability({ ...base, isAndroidMobileBrowser: true, hasDeferredPrompt: true }),
+    'chromium'
+  );
+  assert.equal(resolvePwaInstallAvailability(base), 'hidden');
+});
+
+test('isAndroidMobileBrowserDevice: Android 크롬/삼성 인터넷 판정, 데스크탑·iOS·웹뷰 제외', () => {
+  const androidChrome =
+    'Mozilla/5.0 (Linux; Android 14; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+  const samsungInternet =
+    'Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0 Mobile Safari/537.36';
+  const androidWebView =
+    'Mozilla/5.0 (Linux; Android 14; SM-G991B; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36';
+  const windowsChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+  const iphoneSafari =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+  assert.equal(isAndroidMobileBrowserDevice(androidChrome), true);
+  assert.equal(isAndroidMobileBrowserDevice(samsungInternet), true);
+  assert.equal(isAndroidMobileBrowserDevice(androidWebView), false);
+  assert.equal(isAndroidMobileBrowserDevice(windowsChrome), false);
+  assert.equal(isAndroidMobileBrowserDevice(iphoneSafari), false);
+});
+
+test('manifest icons: purpose any 192x192·512x512가 명시돼 있고 maskable도 포함됨', async () => {
+  const raw = await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8');
+  const manifest = JSON.parse(raw) as { icons: { sizes: string; purpose?: string }[] };
+  const hasAny = (sizes: string) =>
+    manifest.icons.some(
+      (icon) => icon.sizes === sizes && (icon.purpose ?? 'any').split(/\s+/).includes('any')
+    );
+  assert.equal(hasAny('192x192'), true);
+  assert.equal(hasAny('512x512'), true);
+  // purpose any 항목이 명시돼 있어야 엄격한 모바일 파서에서도 설치 판정에 잡힌다
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'any' && icon.sizes === '192x192'));
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'any' && icon.sizes === '512x512'));
+  assert.ok(manifest.icons.some((icon) => (icon.purpose ?? '').includes('maskable')));
+});
+
+test('sw.js: fetch 이벤트 리스너 존재 (모바일 브라우저 설치 판정)', async () => {
+  const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /addEventListener\('fetch'/);
 });
 
 test('index.html apple-touch-icon: 투명 favicon이 아닌 배경이 채워진 아이콘을 가리킴', async () => {
@@ -248,6 +300,8 @@ test('pwa-install-init.js: beforeinstallprompt 조기 캡처 스크립트가 번
   assert.match(init, /event\.preventDefault\(\)/);
   assert.match(init, /__pwaDeferredPrompt/);
   assert.match(init, /pwa:prompt-available/);
+  // 푸시 미지원 브라우저에서도 SW(fetch 핸들러)가 등록되도록 한다
+  assert.match(init, /serviceWorker.*register\('\/sw\.js'\)/s);
 });
 
 test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {

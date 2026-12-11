@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon, PlusIcon, ShareIcon } from './icons.tsx';
+import type { InstallGuidePlatform } from '../hooks/usePwaInstall.ts';
+import { CloseIcon, DownloadIcon, MoreVerticalIcon, PlusIcon, ShareIcon } from './icons.tsx';
 
 // iOS Safari '홈 화면에 추가' 순서. 알림 안내 모달(iOS 분기)에서도 같은 단계를 쓴다.
 export function IosInstallSteps() {
@@ -50,12 +51,62 @@ export function IosInstallSteps() {
   );
 }
 
-interface IosInstallGuideModalProps {
-  open: boolean;
+// Android 모바일 브라우저 메뉴 설치 순서 (beforeinstallprompt를 못 받은 경우의 폴백 안내).
+export function AndroidInstallSteps() {
+  return (
+    <ol className="ios-install-steps">
+      <li className="ios-install-step">
+        <span className="ios-install-step-num" aria-hidden="true">1</span>
+        <span className="ios-install-step-visual" aria-hidden="true">
+          <MoreVerticalIcon size={20} />
+        </span>
+        <span className="ios-install-step-text">
+          브라우저 메뉴(⋮) 열기
+          <span className="ios-install-step-sub">
+            화면 오른쪽 위 메뉴 버튼을 눌러요.
+          </span>
+        </span>
+      </li>
+      <li className="ios-install-step">
+        <span className="ios-install-step-num" aria-hidden="true">2</span>
+        <span className="ios-install-step-visual" aria-hidden="true">
+          <DownloadIcon size={20} />
+        </span>
+        <span className="ios-install-step-text">
+          메뉴에서 '앱 설치' 또는 '홈 화면에 추가' 선택
+          <span className="ios-install-step-sub">
+            브라우저에 따라 메뉴 이름이 조금씩 달라요.
+          </span>
+        </span>
+      </li>
+      <li className="ios-install-step">
+        <span className="ios-install-step-num" aria-hidden="true">3</span>
+        <img
+          className="ios-install-step-app-icon"
+          src="/icon-maskable-512.png"
+          alt=""
+          width={42}
+          height={42}
+        />
+        <span className="ios-install-step-text">
+          홈 화면에 추가된 '일요일 요정' 앱으로 실행해 알림 켜기
+          <span className="ios-install-step-sub">
+            추가된 앱을 열어 종 버튼을 켜면 알림을 받아요.
+          </span>
+        </span>
+      </li>
+    </ol>
+  );
+}
+
+interface InstallGuideModalProps {
+  platform: InstallGuidePlatform | null;
   onClose: () => void;
 }
 
-export function IosInstallGuideModal({ open, onClose }: IosInstallGuideModalProps) {
+export function InstallGuideModal({ platform, onClose }: InstallGuideModalProps) {
+  const open = platform !== null;
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -65,7 +116,7 @@ export function IosInstallGuideModal({ open, onClose }: IosInstallGuideModalProp
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!platform) return null;
 
   return createPortal(
     <div className="push-guide-backdrop" onClick={onClose}>
@@ -73,11 +124,11 @@ export function IosInstallGuideModal({ open, onClose }: IosInstallGuideModalProp
         className="push-guide ios-install-guide glass-panel-strong"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="ios-install-guide-title"
+        aria-labelledby="install-guide-title"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="push-guide-header">
-          <span className="push-guide-title" id="ios-install-guide-title">
+          <span className="push-guide-title" id="install-guide-title">
             앱으로 설치하기
           </span>
           <button
@@ -91,11 +142,16 @@ export function IosInstallGuideModal({ open, onClose }: IosInstallGuideModalProp
         </div>
         <div className="push-guide-body">
           <p className="push-guide-desc">
-            iPhone·iPad Safari에는 설치 버튼이 없어요. 아래 순서대로 하면 홈 화면에서
-            '일요일 요정' 앱처럼 열 수 있어요.
+            {platform === 'ios'
+              ? "iPhone·iPad Safari에는 설치 버튼이 없어요. 아래 순서대로 하면 홈 화면에서 '일요일 요정' 앱처럼 열 수 있어요."
+              : "아래 순서대로 하면 홈 화면에서 '일요일 요정' 앱처럼 열 수 있어요."}
           </p>
-          <IosInstallSteps />
-          <p className="push-guide-note">iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.</p>
+          {platform === 'ios' ? <IosInstallSteps /> : <AndroidInstallSteps />}
+          <p className="push-guide-note">
+            {platform === 'ios'
+              ? 'iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.'
+              : '브라우저 탭에서는 알림이 오지 않아요. 설치된 앱으로 실행해 종 버튼을 켜 주세요.'}
+          </p>
           <button
             type="button"
             className="glass-btn-primary ios-install-guide-action"

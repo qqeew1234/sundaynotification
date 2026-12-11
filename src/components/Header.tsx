@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nextHeaderVisible } from '../scroll-progress.ts';
-import { IosInstallSteps } from './IosInstallGuideModal.tsx';
+import { IosInstallSteps } from './InstallGuideModal.tsx';
 import { BellIcon, BellRingIcon, CloseIcon, DownloadIcon, MoonIcon, SunIcon } from './icons.tsx';
 
 const SECRET_MESSAGES = ['♥유진님 사랑해♥', '♥정말루 사랑해♥', '♥세상에서 제일 사랑해♥'];
@@ -16,7 +16,7 @@ interface HeaderProps {
   isPushSubscribed: boolean;
   isPushLoading: boolean;
   onTogglePush: () => void;
-  // PWA 설치 가능(Chromium 프롬프트 준비 완료)하거나 iOS Safari일 때만 노출한다.
+  // PWA 설치 가능(Chromium 프롬프트 준비 완료)하거나 iOS/Android 모바일일 때만 노출한다.
   showInstallButton?: boolean;
   onInstall?: () => void;
 }

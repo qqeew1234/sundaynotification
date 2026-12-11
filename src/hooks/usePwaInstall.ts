@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isIosNonStandaloneDevice } from '../ios-install.ts';
-import { isStandaloneDisplay, resolvePwaInstallAvailability } from '../pwa-install.ts';
+import {
+  isAndroidMobileBrowserDevice,
+  isStandaloneDisplay,
+  resolvePwaInstallAvailability,
+} from '../pwa-install.ts';
 import type { BeforeInstallPromptEventLike } from '../pwa-install.ts';
 
 declare global {
@@ -24,15 +28,21 @@ function detectStandalone(): boolean {
 //   이벤트가 번들보다 먼저 올 수 있어(특히 모바일) 헤드 스크립트(pwa-install-init.js)가
 //   먼저 낚아채 window.__pwaDeferredPrompt에 보관하면 여기서 채택한다.
 // - iOS Safari: beforeinstallprompt가 없으므로, 버튼 클릭 시 '홈 화면에 추가' 안내 모달을 연다.
+// - Android 모바일 브라우저: 이벤트가 늦게/안 올 수 있어 캡처 전에도 버튼을 노출하고,
+//   클릭 시 캡처된 이벤트가 있으면 네이티브 프롬프트, 없으면 메뉴 설치 안내 모달을 연다.
+export type InstallGuidePlatform = 'ios' | 'android';
+
 export function usePwaInstall() {
   const [isStandalone, setIsStandalone] = useState(false);
   const [isIosNonStandalone, setIsIosNonStandalone] = useState(false);
+  const [isAndroidMobileBrowser, setIsAndroidMobileBrowser] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEventLike | null>(null);
-  const [isIosGuideOpen, setIsIosGuideOpen] = useState(false);
+  const [installGuide, setInstallGuide] = useState<InstallGuidePlatform | null>(null);
 
   const deferredPromptRef = useRef<BeforeInstallPromptEventLike | null>(null);
   const isStandaloneRef = useRef(false);
   const isIosNonStandaloneRef = useRef(false);
+  const isAndroidMobileBrowserRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -48,6 +58,10 @@ export function usePwaInstall() {
     );
     isIosNonStandaloneRef.current = ios;
     setIsIosNonStandalone(ios);
+
+    const androidMobile = isAndroidMobileBrowserDevice(window.navigator.userAgent);
+    isAndroidMobileBrowserRef.current = androidMobile;
+    setIsAndroidMobileBrowser(androidMobile);
 
     const clearDeferredPrompt = () => {
       deferredPromptRef.current = null;
@@ -109,6 +123,7 @@ export function usePwaInstall() {
   const availability = resolvePwaInstallAvailability({
     isStandalone,
     isIosNonStandalone,
+    isAndroidMobileBrowser,
     hasDeferredPrompt: deferredPrompt !== null,
   });
 
@@ -116,11 +131,15 @@ export function usePwaInstall() {
     if (isStandaloneRef.current) return;
     // iOS Safari는 네이티브 설치 프롬프트가 없으므로 안내 모달을 연다.
     if (isIosNonStandaloneRef.current) {
-      setIsIosGuideOpen(true);
+      setInstallGuide('ios');
       return;
     }
     const deferred = deferredPromptRef.current;
-    if (!deferred) return;
+    if (!deferred) {
+      // Android 모바일에서 이벤트가 아직 안 왔으면 메뉴 설치 안내를 연다.
+      if (isAndroidMobileBrowserRef.current) setInstallGuide('android');
+      return;
+    }
     try {
       await deferred.prompt();
       await deferred.userChoice;
@@ -133,15 +152,16 @@ export function usePwaInstall() {
     }
   }, []);
 
-  const closeIosGuide = useCallback(() => setIsIosGuideOpen(false), []);
+  const closeInstallGuide = useCallback(() => setInstallGuide(null), []);
 
   return {
     isStandalone,
     isIosNonStandalone,
+    isAndroidMobileBrowser,
     availability,
     canInstall: availability !== 'hidden',
-    isIosGuideOpen,
-    closeIosGuide,
+    installGuide,
+    closeInstallGuide,
     promptInstall,
   };
 }

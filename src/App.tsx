@@ -6,7 +6,7 @@ import type { InitialPage } from './page-types.ts';
 import { EmptyState } from './components/EmptyState.tsx';
 import { EventCard } from './components/EventCard.tsx';
 import { Header } from './components/Header.tsx';
-import { IosInstallGuideModal } from './components/IosInstallGuideModal.tsx';
+import { InstallGuideModal } from './components/InstallGuideModal.tsx';
 import { IosInstallNotice } from './components/IosInstallNotice.tsx';
 import { ScrollProgress } from './components/ScrollProgress.tsx';
 import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
@@ -249,7 +249,7 @@ export default function App({ initialPage }: AppProps = {}) {
           </button>
         </div>
       )}
-      <IosInstallGuideModal open={pwaInstall.isIosGuideOpen} onClose={pwaInstall.closeIosGuide} />
+      <InstallGuideModal platform={pwaInstall.installGuide} onClose={pwaInstall.closeInstallGuide} />
       {message && (
         <div key={toastKey} className="glass-toast" role="status">
           {message}

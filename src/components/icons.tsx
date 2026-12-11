@@ -87,6 +87,14 @@ export const DownloadIcon = ({ size }: IconProps) => (
   </Svg>
 );
 
+export const MoreVerticalIcon = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" />
+  </Svg>
+);
+
 export const PlusIcon = ({ size }: IconProps) => (
   <Svg size={size}>
     <path d="M12 5v14M5 12h14" />
