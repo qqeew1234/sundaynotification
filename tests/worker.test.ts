@@ -237,6 +237,19 @@ test('index.html apple-touch-icon: 투명 favicon이 아닌 배경이 채워진 
   assert.doesNotMatch(line, /favicon/);
 });
 
+test('pwa-install-init.js: beforeinstallprompt 조기 캡처 스크립트가 번들보다 먼저 로드됨', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<script src="\/pwa-install-init\.js"><\/script>/);
+  // 테마 초기화 스크립트(헤드 뒷부분)보다 앞에 있어야 번들 전에 리스너가 붙는다
+  assert.ok(html.indexOf('/pwa-install-init.js') < html.indexOf('/theme-init.js'));
+
+  const init = await readFile(new URL('../public/pwa-install-init.js', import.meta.url), 'utf8');
+  assert.match(init, /addEventListener\('beforeinstallprompt'/);
+  assert.match(init, /event\.preventDefault\(\)/);
+  assert.match(init, /__pwaDeferredPrompt/);
+  assert.match(init, /pwa:prompt-available/);
+});
+
 test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {
   assert.equal(computeScrollProgress(0, 2000, 1000), 0);
   assert.equal(computeScrollProgress(500, 2000, 1000), 0.5);

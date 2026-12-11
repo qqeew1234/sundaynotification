@@ -3,6 +3,9 @@ self.addEventListener('install', () => {
   self.skipWaiting?.();
 });
 
+// 설치 가능성 판정용 fetch 핸들러: 캐시는 하지 않고 실제 요청을 그대로 통과시킨다.
+self.addEventListener('fetch', () => {});
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: '썬데이 메이플',

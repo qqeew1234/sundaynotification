@@ -3,6 +3,13 @@ import { isIosNonStandaloneDevice } from '../ios-install.ts';
 import { isStandaloneDisplay, resolvePwaInstallAvailability } from '../pwa-install.ts';
 import type { BeforeInstallPromptEventLike } from '../pwa-install.ts';
 
+declare global {
+  interface Window {
+    // /pwa-install-init.js(헤드 스크립트)가 번들보다 먼저 캡처해 보관하는 이벤트
+    __pwaDeferredPrompt?: BeforeInstallPromptEventLike | null;
+  }
+}
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   const navStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone;
@@ -14,6 +21,8 @@ function detectStandalone(): boolean {
 // PWA 설치 상태 감지:
 // - 이미 standalone으로 실행 중이면 설치 UI를 숨긴다.
 // - Chromium: beforeinstallprompt를 캡처(기본 미니바 방지)해 두고, promptInstall() 때 prompt()를 호출한다.
+//   이벤트가 번들보다 먼저 올 수 있어(특히 모바일) 헤드 스크립트(pwa-install-init.js)가
+//   먼저 낚아채 window.__pwaDeferredPrompt에 보관하면 여기서 채택한다.
 // - iOS Safari: beforeinstallprompt가 없으므로, 버튼 클릭 시 '홈 화면에 추가' 안내 모달을 연다.
 export function usePwaInstall() {
   const [isStandalone, setIsStandalone] = useState(false);
@@ -43,12 +52,25 @@ export function usePwaInstall() {
     const clearDeferredPrompt = () => {
       deferredPromptRef.current = null;
       setDeferredPrompt(null);
+      window.__pwaDeferredPrompt = null;
+    };
+
+    const adoptDeferredPrompt = () => {
+      if (isStandaloneRef.current) {
+        clearDeferredPrompt();
+        return;
+      }
+      const stored = window.__pwaDeferredPrompt;
+      if (!stored) return;
+      deferredPromptRef.current = stored;
+      setDeferredPrompt(stored);
     };
 
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
       if (isStandaloneRef.current) return;
       const promptEvent = event as BeforeInstallPromptEventLike;
+      window.__pwaDeferredPrompt = promptEvent;
       deferredPromptRef.current = promptEvent;
       setDeferredPrompt(promptEvent);
     };
@@ -67,12 +89,19 @@ export function usePwaInstall() {
       if (nowStandalone) clearDeferredPrompt();
     };
 
+    // 헤드 스크립트가 먼저 낚아챈 이벤트가 있으면 바로 채택 (모바일 레이스 방지)
+    adoptDeferredPrompt();
+
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.addEventListener('pwa:prompt-available', adoptDeferredPrompt);
     window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('pwa:app-installed', onAppInstalled);
     media?.addEventListener?.('change', onDisplayModeChange);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      window.removeEventListener('pwa:prompt-available', adoptDeferredPrompt);
       window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('pwa:app-installed', onAppInstalled);
       media?.removeEventListener?.('change', onDisplayModeChange);
     };
   }, []);
@@ -100,6 +129,7 @@ export function usePwaInstall() {
     } finally {
       deferredPromptRef.current = null;
       setDeferredPrompt(null);
+      if (typeof window !== 'undefined') window.__pwaDeferredPrompt = null;
     }
   }, []);
 
