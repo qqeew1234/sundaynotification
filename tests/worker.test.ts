@@ -563,6 +563,20 @@ test('로컬 dev 호스트: DEV CSP 적용 + HSTS 없음, 운영 호스트는 �
   assert.equal(res.headers.get('Strict-Transport-Security'), null);
 });
 
+test('플로팅 허브 스크립트 없음: index.html nav.js 제거 + CSP에 yunyun.page 없음', async () => {
+  const indexHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(!indexHtml.includes('https://yunyun.page/nav.js'));
+  assert.ok(!CSP_POLICY.includes('https://yunyun.page'));
+  assert.ok(!DEV_CSP_POLICY.includes('https://yunyun.page'));
+});
+
+test('헤더 이중 로고: 윤윤 허브 링크 + 테마별 로고 파일 참조', async () => {
+  const header = await readFile(new URL('../src/components/Header.tsx', import.meta.url), 'utf8');
+  assert.match(header, /href="https:\/\/yunyun\.page" aria-label="윤윤 서비스 허브로 이동"/);
+  assert.match(header, /https:\/\/yunyun\.page\/logo-mark\.svg/);
+  assert.match(header, /https:\/\/yunyun\.page\/favicon\.svg/);
+});
+
 test('public/_headers 의 CSP 가 worker CSP_POLICY 와 일치', async () => {
   const headers = await readFile(new URL('../public/_headers', import.meta.url), 'utf8');
   const match = /Content-Security-Policy:\s*(.+)/.exec(headers);

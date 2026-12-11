@@ -103,6 +103,19 @@ export function Header({
     <header className="glass-header pill-navbar glass-panel">
       <div className="header-top-row">
         <div className="brand-group">
+          <span className="hub-brand">
+            <a className="hub-brand-link" href="https://yunyun.page" aria-label="윤윤 서비스 허브로 이동">
+              <img
+                src={isDark ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
+                alt=""
+                width={22}
+                height={22}
+                className="hub-brand-img"
+                decoding="async"
+              />
+            </a>
+            <span className="hub-brand-separator" aria-hidden="true">/</span>
+          </span>
           <button
             type="button"
             className="brand-mark top-left-icon"

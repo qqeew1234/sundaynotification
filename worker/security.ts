@@ -1,11 +1,11 @@
 export const CSP_POLICY = [
   "default-src 'self'",
-  "script-src 'self' https://yunyun.page",
+  "script-src 'self'",
   "worker-src 'self'",
   "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
   "font-src 'self' https://cdn.jsdelivr.net data:",
   "img-src 'self' https: data:",
-  "connect-src 'self' https://yunyun.page",
+  "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
@@ -18,12 +18,12 @@ export const CSP_POLICY = [
 // https로 강제 업그레이드돼 로딩이 깨진다. 운영 도메인에서는 절대 쓰지 않는다.
 export const DEV_CSP_POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://yunyun.page",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
   "font-src 'self' https://cdn.jsdelivr.net data:",
   "img-src 'self' https: data:",
-  "connect-src 'self' ws: wss: https://yunyun.page",
+  "connect-src 'self' ws: wss:",
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",

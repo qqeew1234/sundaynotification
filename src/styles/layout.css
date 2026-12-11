@@ -31,10 +31,56 @@
 .brand-group {
   position: relative;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 14px;
   min-width: 0;
   flex: 1;
+}
+
+/* 이중 로고: 윤윤 허브 링크 + 흐린 구분자 (현재 서비스 로고보다 작고 은은하게) */
+.hub-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.hub-brand-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  line-height: 0;
+  text-decoration: none;
+}
+
+.hub-brand-img {
+  width: 22px;
+  height: 22px;
+  display: block;
+  border-radius: 6px;
+  opacity: 0.78;
+  transition: opacity 0.18s ease;
+}
+
+.hub-brand-link:hover .hub-brand-img,
+.hub-brand-link:focus-visible .hub-brand-img {
+  opacity: 1;
+}
+
+.hub-brand-separator {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+  opacity: 0.28;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-brand-img {
+    transition: none;
+  }
 }
 
 .brand-mark:active {
@@ -1023,6 +1069,14 @@ body::before {
     flex-wrap: wrap;
   }
 
+  .brand-group {
+    gap: 10px;
+  }
+
+  .hub-brand {
+    gap: 6px;
+  }
+
   .brand-mark {
     width: 38px;
     height: 38px;
@@ -1056,8 +1110,21 @@ body::before {
     padding: 14px 18px 0;
   }
 
+  .glass-header.pill-navbar {
+    padding: 8px 10px 8px 14px;
+  }
+
+  .brand-group {
+    gap: 8px;
+  }
+
+  .hub-brand {
+    gap: 5px;
+  }
+
   .brand-title {
-    font-size: 20px;
+    font-size: 18px;
+    white-space: nowrap;
   }
 
   .header-actions .glass-btn {
