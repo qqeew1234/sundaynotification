@@ -144,13 +144,48 @@ export async function listAllSubscriptionKeys(kv: PushKvStore): Promise<string[]
   return keys;
 }
 
+export async function isAlreadyNotified(
+  kv: PushKvStore,
+  notice: SundayEventNotice | null
+): Promise<boolean> {
+  if (!notice?.imageUrl) return false;
+  try {
+    const last = await kv.get<LastNotifiedState>(KV_LAST_NOTIFIED_KEY, 'json');
+    return last?.noticeId === notice.noticeId && last.imageUrl === notice.imageUrl;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'push_last_notified_read_failed',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return false;
+  }
+}
+
+export function buildSundayPushPayload(notice: SundayEventNotice, summaryText?: string | null) {
+  const baseBody = `${notice.title} (${notice.startAt} ~ ${notice.endAt})`;
+  const summary = summaryText?.trim();
+  return {
+    title: '일요일 요정 · 썬데이 메이플',
+    body: summary ? `${baseBody}\n${summary}` : baseBody,
+    image: notice.imageUrl,
+    icon: `${SITE_ORIGIN}/favicon.png?v=2`,
+    badge: `${SITE_ORIGIN}/favicon.png?v=2`,
+    url: `${SITE_ORIGIN}/`,
+    noticeUrl: notice.url,
+    tag: `sunday-maple-${notice.noticeId}`,
+  };
+}
+
 export async function notifySubscribersIfNewImage(
   kv: PushKvStore,
   vapid: VapidConfig | null,
   notice: SundayEventNotice | null,
   now: Date = new Date(),
   fetchImpl: typeof fetch = fetch,
-  fetchTimeoutMs: number = PUSH_FETCH_TIMEOUT_MS
+  fetchTimeoutMs: number = PUSH_FETCH_TIMEOUT_MS,
+  summaryText?: string | null
 ): Promise<PushDispatchResult> {
   if (!notice || !notice.imageUrl) {
     return { action: 'skipped_no_image', sent: 0, failed: 0, removed: 0 };
@@ -161,22 +196,12 @@ export async function notifySubscribersIfNewImage(
     return { action: 'skipped_unconfigured', sent: 0, failed: 0, removed: 0 };
   }
 
-  const last = await kv.get<LastNotifiedState>(KV_LAST_NOTIFIED_KEY, 'json');
-  if (last?.noticeId === notice.noticeId && last.imageUrl === notice.imageUrl) {
+  if (await isAlreadyNotified(kv, notice)) {
     return { action: 'skipped_already_notified', sent: 0, failed: 0, removed: 0 };
   }
 
   const keys = await listAllSubscriptionKeys(kv);
-  const payloadData = {
-    title: '일요일 요정 · 썬데이 메이플',
-    body: `${notice.title} (${notice.startAt} ~ ${notice.endAt})`,
-    image: notice.imageUrl,
-    icon: `${SITE_ORIGIN}/favicon.png`,
-    badge: `${SITE_ORIGIN}/favicon.png`,
-    url: `${SITE_ORIGIN}/`,
-    noticeUrl: notice.url,
-    tag: `sunday-maple-${notice.noticeId}`,
-  };
+  const payloadData = buildSundayPushPayload(notice, summaryText);
 
   let sent = 0;
   let failed = 0;

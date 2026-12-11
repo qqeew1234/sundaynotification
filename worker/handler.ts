@@ -1,5 +1,5 @@
 import { SHOWCASE_INFO, shouldShowShowcase } from './nexon.ts';
-import type { SundayEventApiResponse } from './nexon.ts';
+import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { getArchivedNotice, listArchivedNotices, refreshDueArchivedNotices, saveArchivedNotice } from './archive.ts';
 import type { InitialPage } from '../src/page-types.ts';
 import {
@@ -9,6 +9,7 @@ import {
   validatePushSubscription,
 } from './push.ts';
 import type { VapidConfig } from './push.ts';
+import type { GeminiConfig } from './gemini.ts';
 import {
   readCachedSundayEvent,
   runScheduledSync,
@@ -16,7 +17,7 @@ import {
   toApiResponse,
 } from './sync.ts';
 import type { KvStore } from './sync.ts';
-import { withSecurityHeaders } from './security.ts';
+import { isLocalDevHost, withSecurityHeaders } from './security.ts';
 import { SITE_ORIGIN } from './seo.ts';
 
 export interface WorkerEnv {
@@ -25,6 +26,8 @@ export interface WorkerEnv {
     fetch(input: Request): Promise<Response>;
   };
   NEXON_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
@@ -56,6 +59,13 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/push/subscribe' },
   { method: 'POST', path: '/api/push/unsubscribe' },
 ] as const;
+
+function getGeminiConfig(env: WorkerEnv): GeminiConfig | null {
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  const model = env.GEMINI_MODEL?.trim();
+  return model ? { apiKey, model } : { apiKey };
+}
 
 function getVapidConfig(env: WorkerEnv): VapidConfig | null {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
@@ -112,11 +122,37 @@ function isKnownPagePath(pathname: string): boolean {
   );
 }
 
+const LIVE_DATA_ORIGIN = 'https://sundaynotification.yunyun.page';
+
+// 로컬 dev(localhost)에서만 운영 데이터를 실시간으로 가져온다.
+// (스냅샷 pull과 달리 매 요청 최신 운영 응답을 쓰고, 실패하면 로컬 KV로 폴백한다.)
+async function fetchLiveJson<T>(path: string): Promise<{ data: T; status: number } | null> {
+  try {
+    const res = await fetch(`${LIVE_DATA_ORIGIN}${path}`, {
+      headers: { accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return { data: (await res.json()) as T, status: res.status };
+  } catch {
+    return null;
+  }
+}
+
 export function createHandler(deps: { renderPage: RenderPageFn }) {
   // 캐시 응답 경로에서 아카이빙을 매 요청 KV get+put 으로 반복하지 않기 위한 isolate 메모리 메모
   let lastArchivedCacheKey: string | null = null;
 
-  async function handleSundayEvent(env: WorkerEnv): Promise<Response> {
+  async function handleSundayEvent(env: WorkerEnv, live = false): Promise<Response> {
+    if (live) {
+      const liveRes = await fetchLiveJson<SundayEventApiResponse>('/api/sunday-event');
+      if (liveRes) {
+        return Response.json(liveRes.data, {
+          status: liveRes.status,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      }
+    }
     const now = new Date();
     const cached = await readCachedSundayEvent(env.SUNDAY_KV);
     if (cached) {
@@ -147,6 +183,7 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     try {
       const body = await syncSundayEventToKv(env.SUNDAY_KV, apiKey, now, fetch, {
         vapid: getVapidConfig(env),
+        gemini: getGeminiConfig(env),
       });
       return Response.json(body, {
         status: 200,
@@ -176,12 +213,25 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
   ): Promise<Response | null> {
     if (request.method !== 'GET' && request.method !== 'HEAD') return null;
     const now = new Date();
+    const live = isLocalDevHost(url.hostname);
     if (url.pathname === '/robots.txt') {
       return new Response(`User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`, {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
       });
     }
     if (url.pathname === '/sitemap.xml') {
+      if (live) {
+        try {
+          const liveRes = await fetch(`${LIVE_DATA_ORIGIN}/sitemap.xml`, { cache: 'no-store' });
+          if (liveRes.ok) {
+            return new Response(await liveRes.text(), {
+              headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-store' },
+            });
+          }
+        } catch {
+          // 로컬 폴백
+        }
+      }
       const [records, cached] = await Promise.all([
         listArchivedNotices(env.SUNDAY_KV, now),
         readCachedSundayEvent(env.SUNDAY_KV),
@@ -197,11 +247,31 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       });
     }
     if (url.pathname === '/events' || url.pathname === '/events/') {
+      if (live) {
+        const liveList = await fetchLiveJson<{ events: SundayEventNotice[] }>('/api/sunday-events');
+        if (liveList) {
+          return deps.renderPage(request, env, { kind: 'archive', events: liveList.data.events });
+        }
+      }
       const records = await listArchivedNotices(env.SUNDAY_KV, now);
       return deps.renderPage(request, env, { kind: 'archive', events: records.map((record) => record.notice) });
     }
     const eventMatch = /^\/events\/(\d+)\/?$/.exec(url.pathname);
     if (eventMatch) {
+      if (live) {
+        const liveList = await fetchLiveJson<{ events: SundayEventNotice[] }>('/api/sunday-events');
+        if (liveList) {
+          const liveEvent = liveList.data.events.find(
+            (event) => event.noticeId === Number(eventMatch[1])
+          );
+          if (!liveEvent) return deps.renderPage(request, env, { kind: 'not-found' }, 404);
+          return deps.renderPage(request, env, {
+            kind: 'event',
+            event: liveEvent,
+            refreshedAt: new Date().toISOString(),
+          });
+        }
+      }
       const record = await getArchivedNotice(env.SUNDAY_KV, Number(eventMatch[1]), now);
       if (!record) return deps.renderPage(request, env, { kind: 'not-found' }, 404);
       return deps.renderPage(request, env, { kind: 'event', event: record.notice, refreshedAt: record.refreshedAt });
@@ -213,13 +283,22 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       let response: SundayEventApiResponse;
       let pageStatus = 200;
       try {
-        const apiResponse = await handleSundayEvent(env);
+        const apiResponse = await handleSundayEvent(env, live);
         pageStatus = apiResponse.status;
         response = (await apiResponse.json()) as SundayEventApiResponse;
       } catch {
         response = emptyBody('error', '서버에 연결할 수 없습니다.', now);
       }
       return deps.renderPage(request, env, { kind: 'home', data: response }, pageStatus);
+    }
+    // Vite dev 내부 모듈 경로(/@vite/client, /@react-refresh, /src/...)는
+    // 워커가 아닌 Vite/ASSETS 미들웨어가 처리해야 한다. 여기서 404 SSR로 가로채면
+    // dev에서 클라이언트 JS/CSS가 로드되지 않아 페이지가 무스타일로 깨진다.
+    if (
+      isLocalDevHost(url.hostname) &&
+      (url.pathname.startsWith('/@') || url.pathname.startsWith('/src/'))
+    ) {
+      return null;
     }
     // 정적 자산처럼 보이는 경로(.js/.png 등)는 ASSETS 위임, 그 외 알 수 없는 페이지 경로는 소프트 404 방지
     if (ASSET_LIKE_RE.test(url.pathname)) return null;
@@ -287,10 +366,20 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         { headers: { 'Cache-Control': 'no-store' } }
       );
     } else if (path === '/api/sunday-event') {
-      response = await handleSundayEvent(env);
+      response = await handleSundayEvent(env, isLocalDevHost(url.hostname));
     } else if (path === '/api/sunday-events') {
-      const events = (await listArchivedNotices(env.SUNDAY_KV)).map((record) => record.notice);
-      response = Response.json({ events }, { headers: { 'Cache-Control': 'public, max-age=60' } });
+      const liveList = isLocalDevHost(url.hostname)
+        ? await fetchLiveJson<{ events: SundayEventNotice[] }>('/api/sunday-events')
+        : null;
+      if (liveList) {
+        response = Response.json(liveList.data, {
+          status: liveList.status,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      } else {
+        const events = (await listArchivedNotices(env.SUNDAY_KV)).map((record) => record.notice);
+        response = Response.json({ events }, { headers: { 'Cache-Control': 'public, max-age=60' } });
+      }
     } else if (path === '/api/push/vapid-public-key') {
       const publicKey = env.VAPID_PUBLIC_KEY?.trim();
       response = publicKey
@@ -315,20 +404,22 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     async fetch(request: Request, env: WorkerEnv): Promise<Response> {
       const url = new URL(request.url);
       const path = url.pathname;
+      const applyHeaders = (res: Response) =>
+        withSecurityHeaders(res, { dev: isLocalDevHost(url.hostname) });
 
       try {
         if (path.startsWith('/api/')) {
-          return withSecurityHeaders(await handleApiRequest(request, env, url));
+          return applyHeaders(await handleApiRequest(request, env, url));
         }
         const pageResponse = await handlePageRequest(request, env, url);
         if (pageResponse) {
           if (request.method === 'HEAD') {
-            return withSecurityHeaders(new Response(null, { status: pageResponse.status, headers: pageResponse.headers }));
+            return applyHeaders(new Response(null, { status: pageResponse.status, headers: pageResponse.headers }));
           }
-          return withSecurityHeaders(pageResponse);
+          return applyHeaders(pageResponse);
         }
         if (request.method !== 'GET' && request.method !== 'HEAD' && isKnownPagePath(path)) {
-          return withSecurityHeaders(
+          return applyHeaders(
             Response.json({ error: 'Method not allowed' }, { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'GET, HEAD' } })
           );
         }
@@ -338,14 +429,14 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           ASSET_LIKE_RE.test(path) &&
           /text\/html/i.test(assetResponse.headers.get('Content-Type') ?? '')
         ) {
-          return withSecurityHeaders(
+          return applyHeaders(
             new Response('Not found', {
               status: 404,
               headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
             })
           );
         }
-        return withSecurityHeaders(assetResponse);
+        return applyHeaders(assetResponse);
       } catch (err) {
         console.error(
           JSON.stringify({
@@ -354,7 +445,7 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
             error: err instanceof Error ? err.message : String(err),
           })
         );
-        return withSecurityHeaders(
+        return applyHeaders(
           Response.json({ error: 'Internal server error' }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
         );
       }
@@ -371,6 +462,7 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         Promise.all([
           runScheduledSync(env.SUNDAY_KV, apiKey, scheduledAt, fetch, {
             vapid: getVapidConfig(env),
+            gemini: getGeminiConfig(env),
           }),
           refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, scheduledAt, fetch),
         ])

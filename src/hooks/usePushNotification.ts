@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isIosNonStandaloneDevice } from '../ios-install.ts';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -14,20 +15,22 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 
 function isIosNonStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  const ua = window.navigator.userAgent;
-  const isIos = /iPad|iPhone|iPod/.test(ua);
   const nav = window.navigator as Navigator & { standalone?: boolean };
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches || nav.standalone === true;
-  return isIos && !isStandalone;
+  return isIosNonStandaloneDevice(nav.userAgent, nav.maxTouchPoints ?? 0, isStandalone);
 }
 
 export function usePushNotification(showToast: (text: string) => void) {
   const [isSupported, setIsSupported] = useState(false);
+  const [needsIosInstall, setNeedsIosInstall] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    // iOS 브라우저 탭에서는 PushManager가 없어 isSupported=false가 되므로,
+    // "홈 화면 추가 후 켜세요" 안내를 띄울 수 있게 별도로 표시한다.
+    setNeedsIosInstall(isIosNonStandalone());
     const supported =
       'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     setIsSupported(supported);
@@ -49,7 +52,7 @@ export function usePushNotification(showToast: (text: string) => void) {
 
   const togglePush = useCallback(async () => {
     if (isIosNonStandalone()) {
-      showToast('iPhone에서는 공유 버튼 → 홈 화면에 추가 후 알림을 켤 수 있어요');
+      showToast('공유 버튼 → 홈 화면에 추가한 뒤 알림을 켤 수 있어요');
       return;
     }
     if (!isSupported) {
@@ -123,5 +126,5 @@ export function usePushNotification(showToast: (text: string) => void) {
     }
   }, [isSupported, showToast]);
 
-  return { isSupported, isSubscribed, isLoading, togglePush };
+  return { isSupported, needsIosInstall, isSubscribed, isLoading, togglePush };
 }

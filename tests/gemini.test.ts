@@ -1,0 +1,431 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  GEMINI_INTERACTIONS_URL,
+  buildImageParts,
+  mimeTypeForImageUrl,
+  parseGeminiSummary,
+  summarizeSundayNotice,
+} from '../worker/gemini.ts';
+import { extractFirstImageUrl, extractImageUrls } from '../worker/nexon.ts';
+import type { EventNotice, SundayEventNotice } from '../worker/nexon.ts';
+import {
+  KV_LAST_NOTIFIED_KEY,
+  buildSundayPushPayload,
+  saveSubscription,
+} from '../worker/push.ts';
+import type { PushKvStore, VapidConfig } from '../worker/push.ts';
+import { aiSummaryCacheKey, runScheduledSync, syncSundayEventToKv } from '../worker/sync.ts';
+import type { CachedAiSummary } from '../worker/sync.ts';
+
+const now = new Date('2026-05-25T10:00:00+09:00');
+const day = 24 * 60 * 60 * 1000;
+
+function createMockKv(initial: Record<string, unknown> = {}): PushKvStore {
+  const map = new Map<string, string>(
+    Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)])
+  );
+  return {
+    async get<T>(key: string): Promise<T | null> {
+      const raw = map.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    },
+    async put(key: string, value: string): Promise<void> {
+      map.set(key, value);
+    },
+    async delete(key: string): Promise<void> {
+      map.delete(key);
+    },
+    async list(options?: { prefix?: string }) {
+      const prefix = options?.prefix ?? '';
+      const keys = Array.from(map.keys())
+        .filter((k) => k.startsWith(prefix))
+        .map((name) => ({ name }));
+      return { keys, list_complete: true };
+    },
+  };
+}
+
+async function generateTestVapid(): Promise<VapidConfig> {
+  const kp = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const pubRaw = Buffer.from(await crypto.subtle.exportKey('raw', kp.publicKey)).toString('base64url');
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  return {
+    subject: 'mailto:test@example.com',
+    publicKey: pubRaw,
+    privateKey: jwk.d ?? '',
+  };
+}
+
+const sampleSub = {
+  endpoint: 'https://fcm.googleapis.com/fcm/send/example-token-123456',
+  keys: {
+    p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+    auth: 'tBHItJI5svbpez7KI4CCXg',
+  },
+};
+
+function sundayNotice(overrides: Partial<SundayEventNotice> = {}): SundayEventNotice {
+  return {
+    noticeId: 777,
+    title: '[썬데이 메이플] 매주 일요일 특별한 혜택!',
+    url: 'https://example.com/777',
+    imageUrl: 'https://cdn.example.com/main.png',
+    startAt: '2026-05-24 10:00',
+    endAt: '2026-05-25 23:59',
+    dateEventEnd: '2026-05-25T23:59:00+09:00',
+    contentsHtml: '<img src="https://cdn.example.com/main.png">',
+    ...overrides,
+  };
+}
+
+// ---------- nexon.ts 이미지 추출 ----------
+
+test('extractImageUrls: 전체 이미지 추출, 중복 제거, 잘못된 URL 제외', () => {
+  const html =
+    '<img src="https://a/1.png"><img src="https://a/1.png">' +
+    "<img src='https://a/2.jpg?x=1&amp;y=2'><img src=\"javascript:alert(1)\"><p>텍스트</p>";
+  assert.deepEqual(extractImageUrls(html), ['https://a/1.png', 'https://a/2.jpg?x=1&y=2']);
+  assert.equal(extractFirstImageUrl(html), 'https://a/1.png');
+  assert.deepEqual(extractImageUrls('<p>이미지 없음</p>'), []);
+});
+
+test('mimeTypeForImageUrl: 확장자 판정 (쿼리스트링 무시, 대소문자 무시)', () => {
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.PNG?v=1'), 'image/png');
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.jpg'), 'image/jpeg');
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.jpeg'), 'image/jpeg');
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.webp'), 'image/webp');
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.gif'), 'image/gif');
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/noext'), null);
+  assert.equal(mimeTypeForImageUrl('https://cdn.example.com/a.txt'), null);
+  assert.equal(mimeTypeForImageUrl('not a url'), null);
+});
+
+test('buildImageParts: 확장자 없음은 HEAD content-type으로 판정하고, 실패한 이미지는 제외', async () => {
+  const headUrls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    headUrls.push(String(input));
+    assert.equal(init?.method, 'HEAD');
+    if (String(input).includes('detail')) {
+      return new Response(null, { status: 200, headers: { 'content-type': 'image/jpeg; charset=binary' } });
+    }
+    return new Response(null, { status: 200, headers: { 'content-type': 'text/plain' } });
+  }) as typeof fetch;
+
+  const parts = await buildImageParts(
+    [
+      'https://cdn.example.com/main.png',
+      'https://cdn.example.com/main.png',
+      'https://cdn.example.com/detail',
+      'https://cdn.example.com/readme.txt',
+      'javascript:alert(1)',
+    ],
+    fetchImpl
+  );
+  assert.deepEqual(parts, [
+    { type: 'image', uri: 'https://cdn.example.com/main.png', mime_type: 'image/png' },
+    { type: 'image', uri: 'https://cdn.example.com/detail', mime_type: 'image/jpeg' },
+  ]);
+  assert.deepEqual(headUrls, ['https://cdn.example.com/detail', 'https://cdn.example.com/readme.txt']);
+});
+
+// ---------- gemini.ts 파싱 ----------
+
+test('parseGeminiSummary: 검증 + 길이 클램프 + 앞뒤 잡음 JSON 폴백', () => {
+  const summary = parseGeminiSummary(
+    JSON.stringify({
+      summary: '가'.repeat(400),
+      highlights: Array.from({ length: 7 }, () => '나'.repeat(100)),
+    })
+  );
+  assert.ok(summary);
+  assert.equal(summary.summary.length, 300);
+  assert.ok(summary.summary.endsWith('…'));
+  assert.equal(summary.highlights.length, 5);
+  assert.ok(summary.highlights.every((h) => h.length <= 80));
+
+  assert.equal(parseGeminiSummary(''), null);
+  assert.equal(parseGeminiSummary('{}'), null);
+  assert.equal(parseGeminiSummary('{"summary":"  ","highlights":[]}'), null);
+  assert.equal(parseGeminiSummary('not json'), null);
+  assert.deepEqual(parseGeminiSummary('prefix {"summary":"코 인","highlights":["a"]} suffix'), {
+    summary: '코 인',
+    highlights: ['a'],
+  });
+});
+
+// ---------- gemini.ts 호출 ----------
+
+test('summarizeSundayNotice: Hydrogen Interactions 요청 형식 + output_text 파싱', async () => {
+  const captured: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    captured.push({ url: String(input), init });
+    if (init?.method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    }
+    return Response.json({
+      output_text: JSON.stringify({
+        summary: '일요일 접속 시 코인 100개와 경험치 쿠폰을 받을 수 있어요.',
+        highlights: ['코인 100개 지급', '경험치 쿠폰 2장'],
+      }),
+    });
+  }) as typeof fetch;
+
+  const result = await summarizeSundayNotice({ apiKey: 'gemini-test-key' }, sundayNotice(), [
+    'https://cdn.example.com/main.png',
+    'https://cdn.example.com/detail',
+  ], fetchImpl);
+
+  assert.deepEqual(result, {
+    summary: '일요일 접속 시 코인 100개와 경험치 쿠폰을 받을 수 있어요.',
+    highlights: ['코인 100개 지급', '경험치 쿠폰 2장'],
+  });
+
+  const post = captured.find((c) => c.init?.method !== 'HEAD');
+  assert.ok(post);
+  assert.equal(post.url, GEMINI_INTERACTIONS_URL);
+  const headers = post.init?.headers as Record<string, string>;
+  assert.equal(headers['x-goog-api-key'], 'gemini-test-key');
+  assert.equal(headers['Api-Revision'], '2026-05-20');
+
+  const body = JSON.parse(String(post.init?.body)) as Record<string, unknown>;
+  assert.equal(body.model, 'gemini-4-hydrogen');
+  assert.deepEqual(body.generation_config, { thinking_level: 'low' });
+  const bodyText = JSON.stringify(body);
+  assert.ok(!bodyText.includes('"temperature"'));
+  assert.ok(!bodyText.includes('"top_p"'));
+  assert.ok(!bodyText.includes('"top_k"'));
+
+  const responseFormat = body.response_format as { schema: { required: string[] } };
+  assert.deepEqual(responseFormat.schema.required, ['summary', 'highlights']);
+
+  const input = body.input as Array<Record<string, unknown>>;
+  assert.equal(input[0]?.type, 'text');
+  assert.match(String(input[0]?.text), /썬데이 메이플/);
+  assert.deepEqual(input.slice(1), [
+    { type: 'image', uri: 'https://cdn.example.com/main.png', mime_type: 'image/png' },
+    { type: 'image', uri: 'https://cdn.example.com/detail', mime_type: 'image/jpeg' },
+  ]);
+});
+
+test('summarizeSundayNotice: output_text가 없으면 steps의 model_output 텍스트를 결합', async () => {
+  const fetchImpl = (async () =>
+    Response.json({
+      status: 'completed',
+      steps: [
+        { type: 'thought', content: [{ type: 'text', text: 'IGNORED' }] },
+        {
+          type: 'model_output',
+          content: [
+            { type: 'text', text: '{"summary":"요약 문장",' },
+            { type: 'text', text: '"highlights":["항목1"]}' },
+          ],
+        },
+      ],
+    })) as typeof fetch;
+
+  const result = await summarizeSundayNotice(
+    { apiKey: 'k' },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    fetchImpl
+  );
+  assert.deepEqual(result, { summary: '요약 문장', highlights: ['항목1'] });
+});
+
+test('summarizeSundayNotice: 실패 케이스 모두 null 반환 (던지지 않음)', async () => {
+  const notice = sundayNotice();
+  const png = ['https://cdn.example.com/main.png'];
+
+  // 키 없음 / 빈 키: fetch 호출 없이 null
+  let calls = 0;
+  const countingFetch = (async () => {
+    calls++;
+    return Response.json({});
+  }) as typeof fetch;
+  assert.equal(await summarizeSundayNotice(null, notice, png, countingFetch), null);
+  assert.equal(await summarizeSundayNotice({ apiKey: '   ' }, notice, png, countingFetch), null);
+  assert.equal(calls, 0);
+
+  // 이미지 없음: fetch 호출 없이 null
+  assert.equal(await summarizeSundayNotice({ apiKey: 'k' }, notice, [], countingFetch), null);
+  assert.equal(calls, 0);
+
+  // HTTP 500
+  const serverError = (async () => new Response('err', { status: 500 })) as typeof fetch;
+  assert.equal(await summarizeSundayNotice({ apiKey: 'k' }, notice, png, serverError), null);
+
+  // 잘못된 JSON 응답
+  const badJson = (async () => Response.json({ output_text: 'not json' })) as typeof fetch;
+  assert.equal(await summarizeSundayNotice({ apiKey: 'k' }, notice, png, badJson), null);
+
+  // fetch 자체가 던짐
+  const throwing = (async () => {
+    throw new Error('network down');
+  }) as typeof fetch;
+  assert.equal(await summarizeSundayNotice({ apiKey: 'k' }, notice, png, throwing), null);
+
+  // 타임아웃
+  const hanging = (async (_input: string | URL | Request, init?: RequestInit) => {
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  }) as typeof fetch;
+  assert.equal(
+    await summarizeSundayNotice({ apiKey: 'k', fetchTimeoutMs: 20 }, notice, png, hanging),
+    null
+  );
+});
+
+// ---------- push.ts 본문 조합 ----------
+
+test('buildSundayPushPayload: 요약 유무에 따른 body 조합', () => {
+  const notice = sundayNotice();
+  const base = `${notice.title} (${notice.startAt} ~ ${notice.endAt})`;
+
+  assert.equal(buildSundayPushPayload(notice).body, base);
+  assert.equal(buildSundayPushPayload(notice, null).body, base);
+  assert.equal(buildSundayPushPayload(notice, '   ').body, base);
+  assert.equal(buildSundayPushPayload(notice, '  코인 100개 지급  ').body, `${base}\n코인 100개 지급`);
+  assert.equal(buildSundayPushPayload(notice).image, notice.imageUrl);
+});
+
+// ---------- sync.ts 통합 ----------
+
+const nexonNotice: EventNotice = {
+  title: '[썬데이 메이플] 매주 일요일 특별한 혜택!',
+  url: 'https://example.com/777',
+  thumbnail_url: 'https://cdn.example.com/thumb-777.png',
+  notice_id: 777,
+  date: new Date(now.getTime() - day).toISOString(),
+  date_event_start: new Date(now.getTime() - day).toISOString(),
+  date_event_end: new Date(now.getTime() + day).toISOString(),
+};
+
+const DETAIL_CONTENTS =
+  '<p>안내</p><img src="https://cdn.example.com/main.png"><img src="https://cdn.example.com/detail">';
+
+interface RoutingState {
+  geminiCalls: number;
+  pushCalls: number;
+  headCalls: number;
+  geminiStatus: number;
+  pushStatusQueue: number[];
+}
+
+function createRoutingFetch(state: RoutingState): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      state.geminiCalls++;
+      if (state.geminiStatus !== 200) return new Response('err', { status: state.geminiStatus });
+      return Response.json({
+        output_text: JSON.stringify({
+          summary: '일요일 접속 시 코인 100개를 받을 수 있어요.',
+          highlights: ['코인 100개 지급'],
+        }),
+      });
+    }
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) return Response.json({ contents: DETAIL_CONTENTS });
+      return Response.json({ event_notice: [nexonNotice] });
+    }
+    if (init?.method === 'HEAD') {
+      state.headCalls++;
+      return new Response(null, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+    }
+    state.pushCalls++;
+    const status = state.pushStatusQueue.shift() ?? 201;
+    return new Response(null, { status });
+  }) as typeof fetch;
+}
+
+test('syncSundayEventToKv(Gemini): 요약 생성→캐시 저장, 푸시 실패 후 재시도시 캐시 재사용', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 200, pushStatusQueue: [500, 201] };
+  const fetchImpl = createRoutingFetch(state);
+  const options = { vapid, gemini: { apiKey: 'gemini-test-key' } };
+
+  const r1 = await syncSundayEventToKv(kv, 'nexon-k', now, fetchImpl, options);
+  assert.equal(r1.notice?.noticeId, 777);
+  assert.equal(state.geminiCalls, 1);
+  assert.equal(state.pushCalls, 1);
+
+  const cached = await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json');
+  assert.equal(cached?.summary, '일요일 접속 시 코인 100개를 받을 수 있어요.');
+  assert.equal(cached?.imageUrl, 'https://cdn.example.com/main.png');
+  assert.equal(cached?.model, 'gemini-4-hydrogen');
+
+  // 푸시 실패(500)라 last-notified가 남지 않았고, 재시도해도 Gemini는 다시 부르지 않음
+  const r2 = await syncSundayEventToKv(kv, 'nexon-k', new Date(now.getTime() + 60_000), fetchImpl, options);
+  assert.equal(r2.notice?.noticeId, 777);
+  assert.equal(state.geminiCalls, 1);
+  assert.equal(state.pushCalls, 2);
+  assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
+});
+
+test('syncSundayEventToKv(Gemini): 이미 알린 공지면 Gemini·푸시 모두 호출하지 않음', async () => {
+  const kv = createMockKv({
+    [KV_LAST_NOTIFIED_KEY]: {
+      noticeId: 777,
+      imageUrl: 'https://cdn.example.com/main.png',
+      notifiedAt: now.toISOString(),
+    },
+  });
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 200, pushStatusQueue: [] };
+
+  await syncSundayEventToKv(kv, 'nexon-k', now, createRoutingFetch(state), {
+    vapid,
+    gemini: { apiKey: 'gemini-test-key' },
+  });
+  assert.equal(state.geminiCalls, 0);
+  assert.equal(state.pushCalls, 0);
+});
+
+test('syncSundayEventToKv(Gemini): Gemini 500이면 동기화는 완료하되 푸시는 보류 (요약 전 발송 금지)', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 500, pushStatusQueue: [201] };
+
+  const result = await syncSundayEventToKv(kv, 'nexon-k', now, createRoutingFetch(state), {
+    vapid,
+    gemini: { apiKey: 'gemini-test-key' },
+  });
+  assert.equal(result.notice?.noticeId, 777);
+  assert.equal(state.geminiCalls, 1);
+  assert.equal(state.pushCalls, 0);
+  assert.equal(await kv.get(aiSummaryCacheKey(777), 'json'), null);
+  assert.equal(await kv.get(KV_LAST_NOTIFIED_KEY, 'json'), null);
+});
+
+test('runScheduledSync(Gemini): 요약 실패 시 실패 처리 후 다음 시도에서 요약 확보해 발송', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 500, pushStatusQueue: [201] };
+  const fetchImpl = createRoutingFetch(state);
+  const options = { vapid, gemini: { apiKey: 'gemini-test-key' } };
+
+  const r1 = await runScheduledSync(kv, 'nexon-k', now, fetchImpl, options);
+  assert.deepEqual(r1, { action: 'failed', attempts: 1 });
+  assert.equal(state.geminiCalls, 1);
+  assert.equal(state.pushCalls, 0);
+  assert.equal(await kv.get(aiSummaryCacheKey(777), 'json'), null);
+
+  state.geminiStatus = 200;
+  const r2 = await runScheduledSync(kv, 'nexon-k', new Date(now.getTime() + 60_000), fetchImpl, options);
+  assert.deepEqual(r2, { action: 'synced', attempts: 2 });
+  assert.equal(state.geminiCalls, 2);
+  assert.equal(state.pushCalls, 1);
+  assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
+  assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
+});

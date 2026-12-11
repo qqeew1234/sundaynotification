@@ -12,6 +12,8 @@ html {
   background-image: var(--page-gradient);
   color: var(--color-text-default);
   scroll-behavior: smooth;
+  /* 페이지마다 스크롤바 유무가 달라도 가로폭이 변하지 않게 gutter를 항상 예약 */
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -265,19 +267,19 @@ input:focus-visible {
 @keyframes toastSlideFade {
   0% {
     opacity: 0;
-    transform: translate(-50%, 16px) scale(0.96);
+    transform: translate(-50%, 12px);
   }
-  14% {
+  12% {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate(-50%, 0);
   }
-  82% {
+  85% {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate(-50%, 0);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -6px) scale(0.96);
+    transform: translate(-50%, 8px);
   }
 }
 

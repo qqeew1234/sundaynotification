@@ -15,18 +15,43 @@
     <meta property="og:description" content="이번 주 썬데이 메이플 이벤트 일정과 공지 내용을 확인하고 알림을 받아보세요." />
     <meta property="og:image" content="https://sundaynotification.yunyun.page/favicon.png" />
     <meta property="og:locale" content="ko_KR" />
-    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="일요일 요정 - 썬데이 메이플 알리미" />
     <meta name="twitter:description" content="이번 주 썬데이 메이플 이벤트 일정과 공지 내용을 확인하고 알림을 받아보세요." />
     <meta name="twitter:image" content="https://sundaynotification.yunyun.page/favicon.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png" />
-    <link rel="apple-touch-icon" sizes="512x512" href="/favicon.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/favicon.png?v=2" />
+    <link rel="apple-touch-icon" sizes="512x512" href="/favicon.png?v=2" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
     />
+    <style>
+      /* 첫 페인트 배경: 앱 CSS 로드 전 검은 화면 플래시 방지 (tokens.css --color-bg-base와 동일 값) */
+      html {
+        background-color: #f7efe2;
+      }
+      html[data-theme="dark"] {
+        background-color: #141b3d;
+      }
+      body {
+        margin: 0;
+        font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+        font-size: 15px;
+        line-height: 1.5;
+        color: #1e293b;
+      }
+      html[data-theme="dark"] body {
+        color: #e2e8f0;
+      }
+      .app-container {
+        width: 100%;
+        max-width: 920px;
+        margin: 0 auto;
+        padding: 22px 16px 0;
+      }
+    </style>
     <script src="/theme-init.js"></script>
     <script src="https://yunyun.page/nav.js" defer></script>
     <title>일요일 요정 - 썬데이 메이플 알리미</title>

@@ -1,4 +1,5 @@
 import type { InitialPage } from '../src/page-types.ts';
+import type { SundayEventNotice } from './nexon.ts';
 
 export const SITE_ORIGIN = 'https://sundaynotification.yunyun.page';
 
@@ -77,4 +78,93 @@ export function applyMeta(html: string, page: InitialPage): string {
     output = output.replace('</head>', '<meta name="robots" content="noindex,follow" /></head>');
   }
   return output;
+}
+
+export interface OgTags {
+  title: string;
+  description: string;
+  image?: string;
+  url: string;
+}
+
+// 공유 미리보기의 대표 이벤트: 홈 최신 공지 / 상세 이벤트 / 모아보기 최신 1건.
+export function featuredEventForPage(page: InitialPage): SundayEventNotice | null {
+  if (page.kind === 'event') return page.event;
+  if (page.kind === 'home') return page.data.notice ?? null;
+  if (page.kind === 'archive') return page.events[0] ?? null;
+  return null;
+}
+
+const OG_DESCRIPTION_MAX_CHARS = 200;
+
+function clampOgDescription(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.length <= OG_DESCRIPTION_MAX_CHARS
+    ? trimmed
+    : `${trimmed.slice(0, OG_DESCRIPTION_MAX_CHARS - 1).trimEnd()}…`;
+}
+
+// 공유 미리보기(OG/Twitter Card)용 동적 태그 값.
+// 대표 이벤트가 있으면 제목·포스터와 함께, AI 요약(sunday:ai-summary 캐시)이 있으면
+// 그 요약문을 설명으로 사용한다. 요약이 없으면 기간 템플릿 문장으로 폴백하고,
+// 대표 이벤트 자체가 없으면 null을 반환해 정적 기본 OG 태그(index.html)로 폴백한다.
+export function ogTagsForPage(
+  page: InitialPage,
+  aiSummary?: { summary: string; highlights?: string[] } | null
+): OgTags | null {
+  const featured = featuredEventForPage(page);
+  if (!featured) return null;
+  const aiText = aiSummary?.summary?.trim();
+  return {
+    title: `${featured.title} | 일요일 요정`,
+    description: aiText
+      ? clampOgDescription(aiText)
+      : `${featured.startAt}부터 ${featured.endAt}까지 진행하는 ${featured.title} 이벤트 내용과 공식 공지를 확인하세요.`,
+    image: featured.imageUrl || undefined,
+    url: pageMetadata(page).canonical,
+  };
+}
+
+interface OgRewriterElement {
+  setAttribute(name: string, value: string): void;
+}
+
+interface OgRewriterInstance {
+  on(
+    selector: string,
+    handlers: { element(element: OgRewriterElement): void }
+  ): OgRewriterInstance;
+  transform(response: Response): Response;
+}
+
+// Cloudflare Workers HTMLRewriter로 OG/Twitter 태그를 동적 주입한다.
+// HTMLRewriter를 쓸 수 없는 환경(테스트 등)에서는 원본 응답을 그대로 반환한다.
+export function applyOgTagsViaRewriter(response: Response, og: OgTags | null): Response {
+  if (!og) return response;
+  const Rewriter = (
+    globalThis as { HTMLRewriter?: new () => OgRewriterInstance }
+  ).HTMLRewriter;
+  if (!Rewriter) return response;
+  const setContent = (value: string) => ({
+    element(element: OgRewriterElement) {
+      element.setAttribute('content', value);
+    },
+  });
+  try {
+    let rewriter = new Rewriter()
+      .on('meta[name="twitter:card"]', setContent('summary_large_image'))
+      .on('meta[property="og:title"]', setContent(og.title))
+      .on('meta[property="og:description"]', setContent(og.description))
+      .on('meta[property="og:url"]', setContent(og.url))
+      .on('meta[name="twitter:title"]', setContent(og.title))
+      .on('meta[name="twitter:description"]', setContent(og.description));
+    if (og.image) {
+      rewriter = rewriter
+        .on('meta[property="og:image"]', setContent(og.image))
+        .on('meta[name="twitter:image"]', setContent(og.image));
+    }
+    return rewriter.transform(response);
+  } catch {
+    return response;
+  }
 }

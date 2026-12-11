@@ -5,12 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:cloud": "npm run kv:pull && vite",
+    "kv:pull": "node scripts/pull-cloud-kv.mjs",
     "cf:types": "wrangler types",
     "typecheck": "tsc -b",
-    "test": "node --test tests/nexon.test.ts tests/worker.test.ts",
+    "test": "node --test tests/nexon.test.ts tests/worker.test.ts tests/gemini.test.ts",
     "build": "tsc -b && vite build",
     "postbuild": "node -e \"const fs=require('fs'),path=require('path');(function walk(d){if(!fs.existsSync(d))return;for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.name==='.dev.vars'){fs.unlinkSync(p);console.log('removed secret artifact:',p)}}})('dist')\"",
     "preview": "vite preview",
+    "preview:cloud": "npm run kv:pull && vite preview",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy"
   },

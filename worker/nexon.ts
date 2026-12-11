@@ -98,15 +98,24 @@ export function sanitizeUrl(rawUrl: string): string {
   return '';
 }
 
-export function extractFirstImageUrl(html: string): string {
+export function extractImageUrls(html: string): string[] {
   const imgRegex = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  const seen = new Set<string>();
+  const urls: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = imgRegex.exec(html)) !== null) {
     const rawSrc = (match[1] ?? match[2] ?? match[3] ?? '').replace(/&amp;/gi, '&');
     const safe = sanitizeUrl(rawSrc);
-    if (safe) return safe;
+    if (safe && !seen.has(safe)) {
+      seen.add(safe);
+      urls.push(safe);
+    }
   }
-  return '';
+  return urls;
+}
+
+export function extractFirstImageUrl(html: string): string {
+  return extractImageUrls(html)[0] ?? '';
 }
 
 function isDangerousUriScheme(raw: string): boolean {

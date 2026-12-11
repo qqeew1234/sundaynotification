@@ -89,12 +89,7 @@
   line-height: 1.2;
 }
 
-.brand-subtitle {
-  margin: 2px 0 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-hint);
-}
+/* 부제목 제거됨 — 브랜드는 아이콘 + 제목 한 줄 */
 
 .header-actions {
   display: flex;
@@ -121,59 +116,197 @@
   animation: spin 0.8s linear infinite;
 }
 
-/* 비밀 메시지 팝오버 */
-.secret-chat {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 0;
-  z-index: 50;
-  width: min(280px, calc(100vw - 48px));
-  border-radius: 18px;
-  overflow: hidden;
-  animation: fadeScaleIn 0.16s ease-out;
-}
-
-.secret-chat-header {
-  min-height: 44px;
-  padding: 0 6px 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: var(--glass-badge-bg);
-  color: var(--glass-badge-text);
-  font-size: 15px;
-  font-weight: 800;
-}
+/* 비밀 메시지 팝오버는 하단 토스트로 대체됨 (닫기 버튼 스타일은 알림 팝오버에서 계속 사용) */
 
 .secret-chat-close {
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   background: transparent;
   color: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background 0.2s ease;
 }
 
-.secret-chat-body {
-  padding: 14px;
+.secret-chat-close:hover {
+  background: var(--glass-bg-hover);
 }
 
-.secret-chat-message {
-  width: fit-content;
-  max-width: 100%;
+/* (secret-chat-body/message 규칙 제거됨) */
+
+/* 알림 안내 팝오버 (종 아이콘) */
+.push-anchor {
+  position: relative;
+  display: flex;
+}
+
+.push-guide {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 50;
+  width: min(320px, calc(100vw - 40px));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-dropdown);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  animation: fadeScaleIn 0.16s ease-out;
+}
+
+.push-guide-header {
+  min-height: 44px;
+  margin: 6px 6px 0;
+  padding: 0 6px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+  color: var(--glass-badge-text);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.push-guide-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.push-guide-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.push-guide-desc {
   margin: 0;
-  padding: 10px 14px;
-  border-radius: 16px 16px 16px 4px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border-subtle);
-  color: var(--color-text-strong);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--color-text-subtle);
+}
+
+.push-guide-steps,
+.push-guide-benefits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--color-text-default);
+}
+
+.push-guide-steps li,
+.push-guide-benefits li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.5;
+}
+
+.push-guide-step-num {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--glass-badge-bg);
+  color: var(--glass-badge-text);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.push-guide-benefits li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-top: 8px;
+  background: var(--brand-primary);
+}
+
+.push-guide-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text-hint);
+}
+
+.push-guide-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-default);
+}
+
+.push-guide-status strong {
+  color: var(--brand-primary);
+}
+
+.push-guide-action {
+  width: 100%;
+}
+
+/* iOS 홈 화면 추가 안내 (홈 상단 배너) */
+.ios-install-notice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--glass-badge-bg);
+  border: 1px solid var(--glass-badge-border);
+  padding: 16px;
+}
+
+.ios-install-icon {
+  color: var(--brand-primary);
+  display: flex;
+  flex: none;
+  padding-top: 2px;
+}
+
+.ios-install-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ios-install-title {
+  margin: 0;
   font-size: 16px;
-  font-weight: 700;
-  line-height: 1.45;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--color-text-strong);
+}
+
+.ios-install-desc {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--color-text-subtle);
+}
+
+.ios-install-close {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  margin: -8px -8px 0 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--color-text-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 /* 이벤트 카드 */
@@ -357,22 +490,39 @@
   padding: 20px 16px calc(env(safe-area-inset-bottom, 0px) + 28px);
 }
 
-.footer-glass-box {
-  padding: 18px 20px;
-  border-radius: 20px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--color-text-hint);
-  line-height: 1.65;
+/* (구 푸터 박스/메타 규칙 제거 — 구분선은 .footer-bar 상단 1줄만 유지) */
+
+/* 화면에서 숨김 (스크린리더/검색용-heading 유지) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.footer-data-meta {
-  margin: 10px 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--glass-border-subtle);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-subtle);
+/* 상단 스크롤 인디케이터 (모든 페이지 공통, fixed라 레이아웃을 밀지 않음) */
+.scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 1100;
+  background: var(--glass-border-subtle);
+  pointer-events: none;
+}
+
+.scroll-progress-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--brand-gradient);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
 }
 
 /* 토스트 */
@@ -395,7 +545,7 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
   pointer-events: none;
   max-width: calc(100% - 32px);
-  animation: toastSlideFade 2.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: toastSlideFade 2.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (min-width: 768px) {
@@ -419,10 +569,53 @@
   gap: 20px;
 }
 
-.glass-header {
-  padding: 8px 0 18px;
-  border-radius: 0;
-  border-bottom: 1px solid var(--glass-border-subtle);
+/* 헤더를 감싸는 래퍼 (상단 고정) — 좌우 패딩 없음: 컨테이너 안쪽 폭을 그대로 써서 본문 카드와 양끝 정렬 */
+.header-wrapper {
+  position: sticky;
+  top: 16px;
+  z-index: 50;
+  padding: 0;
+  /* transform/opacity만 애니메이션해 60fps 유지 */
+  transition:
+    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.25s ease;
+  will-change: transform, opacity;
+}
+
+.header-wrapper.is-floating-hidden {
+  transform: translateY(calc(-100% - 16px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-wrapper {
+    transition: none;
+  }
+}
+
+/* 실제 알약 모양 상단 바 */
+.glass-header.pill-navbar {
+  /* 본문 컨테이너/푸터와 동일한 max-width 920 */
+  max-width: 920px;
+  height: 56px;
+  margin: 0 auto;
+  padding: 0 12px 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 9999px;
+  /* bg-[#0f1423]/45 수준의 투명도 (테마색은 토큰 유지) */
+  background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-dropdown);
+}
+
+.glass-header.pill-navbar .header-top-row {
+  flex: 1;
+  min-width: 0;
 }
 
 .brand-group {
@@ -434,26 +627,49 @@
   height: 44px;
   padding: 2px;
   border: 0;
-  border-radius: 0;
+  border-radius: 50%;
   background: transparent;
   box-shadow: none;
 }
 
 .theme-toggle-btn {
-  border-radius: 0;
+  border-radius: 50%;
 }
 
 .header-actions {
   gap: 2px;
 }
 
+/* 우측 아이콘 버튼 (알림, 테마) */
+.glass-btn.icon-btn {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s;
+}
+
+.glass-btn.icon-btn:hover {
+  background: var(--glass-bg-hover);
+}
+
 .site-nav {
   display: flex;
   gap: 22px;
-  margin: 0 0 12px;
+  margin: 0 auto;
   color: var(--color-text-hint);
   font-size: 14px;
   font-weight: 650;
+}
+
+.site-nav a {
+  padding: 8px 16px;
+  border-radius: 9999px;
+  line-height: 1.25;
 }
 
 .site-nav a,
@@ -468,8 +684,13 @@
   color: var(--brand-primary);
 }
 
+/* 활성화된 메뉴 */
+.nav-item.active,
 .site-nav a[aria-current="page"] {
   color: var(--brand-primary);
+  background: var(--glass-badge-bg);
+  border-radius: 9999px;
+  font-weight: 600;
 }
 
 .main-column {
@@ -500,9 +721,56 @@
   font-size: 16px;
 }
 
-.event-panel {
-  padding: 22px 0 28px;
-  gap: 18px;
+/* 어두운 네이비 베이스 위 은은한 상단 글로우 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 420px;
+  background: radial-gradient(
+    640px 320px at 50% -60px,
+    color-mix(in srgb, var(--brand-primary) 20%, transparent),
+    transparent 70%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* 통합 글래스 카드 (.glass-card 투명 배경/호버 규칙보다 우선) */
+.event-panel.glass-card {
+  padding: 16px;
+  gap: 16px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  /* bg-[#0f1423]/35 수준의 투명도 (테마색은 토큰 유지) */
+  background: color-mix(in srgb, var(--glass-bg-strong) 42%, transparent);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+@media (min-width: 640px) {
+  .event-panel.glass-card {
+    padding: 24px;
+  }
+}
+
+/* 진행 중·기간·제목·버튼을 한 행으로 */
+.event-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.event-head .event-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-head .event-actions {
+  margin-left: auto;
 }
 
 .event-badges {
@@ -510,18 +778,24 @@
 }
 
 .specialist-badge {
-  padding: 0;
+  padding: 4px 12px;
   border: 0;
-  border-radius: 0;
-  background: transparent;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--brand-primary) 15%, transparent);
   color: var(--brand-primary);
   font-size: 12px;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .event-period {
-  padding: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--glass-border-subtle);
+  border-radius: 9999px;
+  background: var(--glass-bg-subtle);
+  color: var(--color-text-subtle);
   font-size: 13px;
+  font-weight: 500;
 }
 
 .event-title {
@@ -530,19 +804,52 @@
 }
 
 .event-actions {
-  gap: 18px;
+  gap: 8px;
 }
 
 .glass-btn,
 .glass-btn-primary {
-  min-height: 42px;
-  padding: 0 2px;
-  border-radius: 0;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 9999px;
   box-shadow: none;
 }
 
 .glass-btn-primary {
-  padding-inline: 14px;
+  padding-inline: 20px;
+}
+
+/* 메타 바 버튼 (스니펫: 핑크 필 + 아웃라인 필) */
+.event-actions .glass-btn-primary {
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--brand-primary) 90%, transparent);
+  color: var(--color-text-inverse);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.event-actions .glass-btn-primary:hover:not(:disabled) {
+  background: var(--brand-primary);
+  filter: none;
+}
+
+.event-actions .glass-btn {
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--glass-border-subtle);
+  background: var(--glass-bg-subtle);
+  color: var(--color-text-default);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.event-actions .glass-btn:hover:not(:disabled) {
+  background: var(--glass-bg-hover);
+  color: var(--color-text-default);
 }
 
 .glass-btn:hover:not(:disabled) {
@@ -554,48 +861,122 @@
 }
 
 .event-content img {
-  border-radius: 0;
-}
-
-.showcase-banner {
-  padding: 16px 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--glass-badge-bg);
-}
-
-.state-card {
-  padding: 38px 0;
-}
-
-.state-icon {
-  border-radius: 0;
-}
-
-.footer-glass-box {
-  padding: 16px 0 0;
-  border-radius: 0;
-  border-top: 1px solid var(--glass-border-subtle);
-  text-align: left;
-}
-
-.footer-data-meta {
-  padding-top: 8px;
-}
-
-.glass-toast {
-  border: 0;
-  border-radius: 4px;
+  display: block;
+  width: 100%;
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: rgb(0 0 0 / 0.2);
   box-shadow: none;
 }
 
-.secret-chat {
-  border-radius: 0;
+.showcase-banner {
+  padding: 14px 16px;
+  border: 1px solid var(--glass-border-subtle);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--brand-primary) 8%, transparent);
 }
 
-.secret-chat-message {
-  border: 0;
-  border-radius: 0;
+.state-card,
+.state-card.glass-card {
+  padding: 38px 24px;
+  border-radius: 24px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
+  box-shadow: var(--glass-shadow-dropdown);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.state-icon {
+  border-radius: 50%;
+}
+
+.app-footer {
+  /* 본문 카드와 동일한 max-width (컨테이너 920 - 양쪽 패딩 16 = 카드 폭) */
+  max-width: 920px;
+  margin-top: 32px;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 40px);
+}
+
+.footer-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--glass-border-subtle);
+  padding-top: 20px;
+  font-size: 12px;
+  color: var(--color-text-hint);
+}
+
+.footer-source {
+  margin: 0;
+  opacity: 0.75;
+}
+
+.footer-status {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.footer-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--color-success);
+  opacity: 0.8;
+}
+
+.footer-sep {
+  opacity: 0.6;
+}
+
+@media (min-width: 640px) {
+  .footer-bar {
+    flex-direction: row;
+  }
+}
+
+/* 본문 카드(컨테이너 안쪽 폭)와 푸터 구분선 양끝을 정렬 */
+@media (min-width: 768px) {
+  .app-footer {
+    padding-inline: 24px;
+  }
+}
+
+.glass-toast {
+  z-index: 100;
+  padding: 12px 24px;
+  background: color-mix(in srgb, var(--toast-bg) 92%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  box-shadow: var(--glass-shadow-dropdown);
+}
+
+.push-guide {
+  border-radius: 22px;
+}
+
+.push-guide-step-num {
+  border-radius: 8px;
+}
+
+.ios-install-notice {
+  border-radius: 20px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.ios-install-close {
+  border-radius: 50%;
 }
 
 .archive-page {
@@ -610,19 +991,27 @@
   margin: 14px 0 0;
 }
 
-.archive-item {
-  border-top: 1px solid var(--glass-border-subtle);
-}
-
-.archive-item:last-child {
-  border-bottom: 1px solid var(--glass-border-subtle);
-}
-
 .archive-item a {
   display: block;
-  padding: 20px 2px;
+  margin-bottom: 12px;
+  padding: 18px 20px;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-bg-strong) 55%, transparent);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: inherit;
   text-decoration: none;
+  transition: box-shadow 0.18s ease;
+}
+
+.archive-item:last-child a {
+  margin-bottom: 0;
+}
+
+.archive-item a:hover {
+  box-shadow: var(--glass-shadow-dropdown);
 }
 
 .archive-item a:hover h2 {
@@ -667,6 +1056,24 @@
   color: var(--brand-primary);
 }
 
+@media (max-width: 720px) {
+  .header-top-row {
+    flex-wrap: wrap;
+  }
+
+  .site-nav {
+    order: 3;
+    margin: 10px auto 0;
+  }
+
+  .glass-header.pill-navbar {
+    height: auto;
+    min-height: 56px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}
+
 @media (max-width: 520px) {
   .app-container {
     padding: 14px 18px 0;
@@ -676,9 +1083,7 @@
     font-size: 20px;
   }
 
-  .brand-subtitle {
-    font-size: 12px;
-  }
+  /* (brand-subtitle 제거됨) */
 
   .header-actions .glass-btn {
     width: 44px;
@@ -687,5 +1092,9 @@
 
   .event-panel {
     padding-top: 18px;
+  }
+
+  .event-head .event-actions {
+    margin-left: 0;
   }
 }

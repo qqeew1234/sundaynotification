@@ -74,12 +74,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           NEXON_API_KEY: ${{ secrets.NEXON_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
         run: |
           node -e '
             const { spawnSync } = require("node:child_process");
             const payload = {};
             if (process.env.NEXON_API_KEY) payload.NEXON_API_KEY = process.env.NEXON_API_KEY;
+            if (process.env.GEMINI_API_KEY) payload.GEMINI_API_KEY = process.env.GEMINI_API_KEY;
             if (process.env.VAPID_PRIVATE_KEY) payload.VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
             const keys = Object.keys(payload);
             if (keys.length === 0) {

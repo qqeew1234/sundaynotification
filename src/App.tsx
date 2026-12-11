@@ -6,6 +6,8 @@ import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
 import { EventCard } from './components/EventCard.tsx';
 import { Header } from './components/Header.tsx';
+import { IosInstallNotice } from './components/IosInstallNotice.tsx';
+import { ScrollProgress } from './components/ScrollProgress.tsx';
 import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
 import { usePushNotification } from './hooks/usePushNotification.ts';
 import { useTheme } from './hooks/useTheme.ts';
@@ -16,18 +18,24 @@ type LoadState =
   | { kind: 'done'; data: SundayEventApiResponse }
   | { kind: 'failed'; message: string };
 
+function formatFooterCheckedAt(iso: string): string | null {
+  const match = /^\d{4}-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(formatKstDateTime(iso));
+  return match ? `${match[1]}.${match[2]} ${match[3]}` : null;
+}
+
 export interface AppProps {
   initialPage?: InitialPage;
 }
 
 export default function App({ initialPage }: AppProps = {}) {
   const { isDark, toggleTheme } = useTheme();
-  const { message, showToast } = useToast();
+  const { message, toastKey, showToast } = useToast();
   const push = usePushNotification(showToast);
   const [state, setState] = useState<LoadState>(() =>
     initialPage?.kind === 'home' ? { kind: 'done', data: initialPage.data } : { kind: 'loading' }
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [iosNoticeDismissed, setIosNoticeDismissed] = useState(false);
 
   const load = useCallback(
     async (manual: boolean) => {
@@ -65,12 +73,23 @@ export default function App({ initialPage }: AppProps = {}) {
     </button>
   );
 
-  const copyLink = async (url: string) => {
+  // 현재 페이지(우리 사이트) URL을 공유한다 — 공식 공지 주소가 아니다.
+  const shareLink = async (title: string) => {
+    const url = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, text: `${title} | 일요일 요정`, url });
+        return;
+      } catch (err) {
+        // 사용자가 시트를 닫은 경우(AbortError)는 조용히 종료, 그 외 실패는 복사로 폴백
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(url);
       showToast('링크를 복사했어요');
     } catch {
-      showToast('복사에 실패했어요');
+      showToast('공유에 실패했어요');
     }
   };
 
@@ -110,7 +129,7 @@ export default function App({ initialPage }: AppProps = {}) {
           notice={initialPage.event}
           showShowcase={false}
           showcase={{ title: '', dateText: '' }}
-          onCopy={(url) => void copyLink(url)}
+          onShare={(title) => void shareLink(title)}
           headingLevel={1}
         />
         <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
@@ -159,7 +178,8 @@ export default function App({ initialPage }: AppProps = {}) {
           notice={data.notice}
           showShowcase={data.showShowcase}
           showcase={data.showcase}
-          onCopy={(url) => void copyLink(url)}
+          onShare={(title) => void shareLink(title)}
+          headingLevel={1}
         />
       );
     } else {
@@ -176,35 +196,52 @@ export default function App({ initialPage }: AppProps = {}) {
 
   return (
     <>
+      <ScrollProgress />
       <AmbientBackground />
       <div className="app-shell">
         <div className="app-container">
           <Header
             isDark={isDark}
             onToggleTheme={toggleTheme}
-            isPushSupported={push.isSupported}
+            navCurrent={
+              initialPage?.kind === 'archive' || initialPage?.kind === 'event'
+                ? 'archive'
+                : initialPage?.kind === 'not-found'
+                  ? null
+                  : 'home'
+            }
+            showToast={showToast}
+            showPushButton={push.isSupported || push.needsIosInstall}
+            needsIosInstall={push.needsIosInstall}
             isPushSubscribed={push.isSubscribed}
             isPushLoading={push.isLoading}
             onTogglePush={() => void push.togglePush()}
           />
-          <nav className="site-nav" aria-label="주요 메뉴">
-            <a href="/" aria-current={initialPage?.kind === 'home' ? 'page' : undefined}>이번 주 이벤트</a>
-            <a href="/events" aria-current={initialPage?.kind === 'archive' || initialPage?.kind === 'event' ? 'page' : undefined}>이벤트 모아보기</a>
-          </nav>
           <main className={`main-column page-${initialPage?.kind ?? 'home'}`}>
-            {initialPage?.kind === 'home' && <><p className="eyebrow">MAPLESTORY · SUNDAY EVENT</p><h1 className="section-title">이번 주 썬데이 메이플</h1><p className="section-lead">진행 중인 일요일 이벤트와 공식 공지를 확인하세요.</p></>}
+            {(!initialPage || initialPage.kind === 'home') && push.needsIosInstall && !iosNoticeDismissed && (
+              <IosInstallNotice onClose={() => setIosNoticeDismissed(true)} />
+            )}
             {body}
           </main>
         </div>
         <footer className="app-footer">
-          <div className="footer-glass-box">
-            <span>매일 오전 10시(KST) 자동 갱신 · Data based on NEXON Open API</span>
-            {checkedAt && <p className="footer-data-meta">마지막 동기화 (KST): {formatKstDateTime(checkedAt)}</p>}
+          <div className="footer-bar">
+            <p className="footer-source">Data based on NEXON Open API</p>
+            <p className="footer-status">
+              <span className="footer-dot" aria-hidden="true" />
+              <span>매일 오전 10시 자동 갱신</span>
+              {checkedAt && formatFooterCheckedAt(checkedAt) && (
+                <>
+                  <span className="footer-sep" aria-hidden="true">·</span>
+                  <span>최근 {formatFooterCheckedAt(checkedAt)}</span>
+                </>
+              )}
+            </p>
           </div>
         </footer>
       </div>
       {message && (
-        <div className="glass-toast" role="status">
+        <div key={toastKey} className="glass-toast" role="status">
           {message}
         </div>
       )}

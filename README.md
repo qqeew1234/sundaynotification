@@ -20,27 +20,34 @@ wrangler.jsonc Workers, KV, Cron, VAPID 공개 설정
 - **스케줄**: 매일 **오전 10:00 (KST, UTC 01:00)**에 Worker Cron이 Nexon Open API를 조회해 `SUNDAY_KV`에 저장합니다.
 - **재시도**: 공지 목록 또는 상세 이미지 조회 실패 시 **1분 간격으로 최대 3회 재시도**(10:01, 10:02, 10:03 KST)하며, 기존 정상 캐시는 유지됩니다.
 - **즉시 푸시 발송**: 썬데이 메이플 공지와 이미지를 가져오는 즉시, 동일한 `(noticeId, imageUrl)` 조합에 대해 최초 1회만 RFC 8291 암호화 + VAPID 서명으로 구독자에게 알림(이벤트 이미지 포함)을 발송합니다. 만료(`404`/`410`)된 구독은 자동 정리됩니다.
+- **AI 본문 요약 (선택)**: `GEMINI_API_KEY`가 설정되어 있으면 Gemini 4 Hydrogen(`gemini-4-hydrogen`, `GEMINI_MODEL`로 변경 가능)이 본문 이미지를 읽어 핵심 혜택을 추출하고, 푸시 본문에 `제목 (기간)` 아래 요약 문장으로 덧붙입니다. 요약은 KV(`sunday:ai-summary:v1:{noticeId}`, 30일)에 캐시해 재시도 시 재호출하지 않으며, 이미 발송한 공지에는 Gemini를 호출하지 않습니다. Gemini가 설정된 경우 요약이 확보될 때까지 푸시를 보류하고(스케줄 동기화는 실패로 처리해 다음 시도에서 재시도), 키가 설정되지 않은 경우에만 기존 본문(제목+기간)으로 발송합니다.
 
 ## 로컬 실행
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # NEXON_API_KEY 및 VAPID 키 입력 (git에 올라가지 않음)
+cp .dev.vars.example .dev.vars   # NEXON_API_KEY, GEMINI_API_KEY(선택) 및 VAPID 키 입력 (git에 올라가지 않음)
 npm run dev
 ```
+
+- **로컬 dev/preview(localhost)는 운영 데이터를 실시간으로 가져옵니다.** 요청 호스트가 `localhost`/`127.0.0.1`이면 워커가 운영 API(`/api/sunday-event`, `/api/sunday-events`, `/sitemap.xml`)를 매 요청 조회해 SSR·API 응답에 사용합니다 (`worker/handler.ts`의 live 분기). 운영 도메인에서는 이 분기가 절대 동작하지 않으며, 실패하면 로컬 KV로 폴백합니다. 로컬 쓰기(구독 등록 등)는 로컬 KV에 남습니다.
+- **로컬 화면 확인은 `npm run preview:cloud`를 권장합니다.** 배포 빌드 그대로(CSS `<link>` 렌더 차단) 서빙하므로 페이지 이동 시 dev 특유의 무스타일/검은 화면 플래시가 없습니다. `npm run dev`는 코드 수정·HMR 확인용이며, 프리뷰는 코드 수정 후 `npm run build`를 먼저 해야 최신 빌드가 반영됩니다.
+- `npm run kv:pull`(`scripts/pull-cloud-kv.mjs`): 운영 KV를 로컬 KV로 스냅샷 복사하는 보조 도구 (오프라인 작업·스케줄러 로컬 테스트용). `npm run dev:cloud`/`preview:cloud`는 pull 후 서버를 기동합니다.
+- 실시간 원격 바인딩(`wrangler.jsonc` KV `remote: true`)은 이 계정에서 workers.dev가 Cloudflare Access 뒤에 있어 비대화형 세션으로는 연결이 막힙니다. Access 서비스 토큰(`CLOUDFLARE_ACCESS_CLIENT_ID`/`SECRET`)을 만들면 켤 수 있지만, 로컬 쓰기가 운영 KV에 그대로 반영되므로 기본값으로는 위 live 방식을 씁니다.
 
 ## 시크릿 및 환경 변수 (운영)
 
 API 키와 VAPID 개인키는 코드에 두지 않고 GitHub Repository Secrets로 관리하며, 배포 시 GitHub Actions(`.github/workflows/deploy.yml`)가 Cloudflare Worker에 자동 동기화합니다.
 
-- **GitHub Secrets**: `CLOUDFLARE_API_TOKEN`, `NEXON_API_KEY`, `VAPID_PRIVATE_KEY`
-- **GitHub Variables**: `CLOUDFLARE_ACCOUNT_ID`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`
+- **GitHub Secrets**: `CLOUDFLARE_API_TOKEN`, `NEXON_API_KEY`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`
+- **GitHub Variables**: `CLOUDFLARE_ACCOUNT_ID`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` (`GEMINI_MODEL`은 Worker 변수로 직접 설정 시 오버라이드)
 
 수동으로 Worker 시크릿을 등록해야 할 경우:
 
 ```bash
 npx wrangler login
 npx wrangler secret put NEXON_API_KEY
+npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put VAPID_PRIVATE_KEY
 ```
 

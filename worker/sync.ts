@@ -1,18 +1,32 @@
 import {
   SHOWCASE_INFO,
+  extractImageUrls,
   fetchSundayEvent,
   getKstDateString,
   shouldShowShowcase,
 } from './nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
-import { notifySubscribersIfNewImage } from './push.ts';
+import { isAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
+import { GEMINI_DEFAULT_MODEL, summarizeSundayNotice } from './gemini.ts';
+import type { GeminiConfig } from './gemini.ts';
 
 export const KV_CACHE_KEY = 'sunday:event:v1';
 export const KV_SYNC_STATE_KEY = 'sunday:sync-state:v1';
+export const AI_SUMMARY_PREFIX = 'sunday:ai-summary:v1:';
+export const AI_SUMMARY_TTL_SECONDS = 60 * 60 * 24 * 30;
 export const KV_TTL_SECONDS = 60 * 60 * 24 * 14;
 export const MAX_ATTEMPTS_PER_DAY = 4; // 평일(토~목) 10:00 KST 1회 + 1분 간격 3회 재시도
+
+export interface CachedAiSummary {
+  noticeId: number;
+  imageUrl: string;
+  summary: string;
+  highlights: string[];
+  model: string;
+  createdAt: string;
+}
 
 export interface CachedSundayEvent {
   notice: SundayEventNotice | null;
@@ -49,7 +63,105 @@ export type ScheduledSyncResult =
 export interface SyncOptions {
   vapid?: VapidConfig | null;
   pushKv?: PushKvStore;
+  gemini?: GeminiConfig | null;
   throwOnDetailError?: boolean;
+}
+
+export function aiSummaryCacheKey(noticeId: number): string {
+  return `${AI_SUMMARY_PREFIX}${noticeId}`;
+}
+
+export async function readCachedAiSummary(
+  kv: KvStore,
+  notice: SundayEventNotice
+): Promise<CachedAiSummary | null> {
+  try {
+    const cached = await kv.get<CachedAiSummary>(aiSummaryCacheKey(notice.noticeId), 'json');
+    if (!cached) return null;
+    if (
+      cached.noticeId !== notice.noticeId ||
+      cached.imageUrl !== notice.imageUrl ||
+      typeof cached.summary !== 'string' ||
+      !cached.summary.trim() ||
+      !Array.isArray(cached.highlights) ||
+      !cached.highlights.every((item) => typeof item === 'string')
+    ) {
+      return null;
+    }
+    return cached;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'ai_summary_cache_read_failed',
+        noticeId: notice.noticeId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return null;
+  }
+}
+
+interface PushSummaryResolution {
+  // Gemini가 설정된 경우 요약이 확보될 때까지 발송을 보류한다 (shouldSend=false).
+  // Gemini 미설정 시에는 기존 폴백 본문으로 발송한다 (shouldSend=true, summaryText=null).
+  shouldSend: boolean;
+  summaryText: string | null;
+}
+
+async function resolvePushSummaryText(
+  pushKv: PushKvStore,
+  notice: SundayEventNotice,
+  gemini: GeminiConfig | null | undefined,
+  fetchImpl: typeof fetch,
+  now: Date
+): Promise<PushSummaryResolution> {
+  if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
+  // 이미 알린 공지/이미지 조합이면 푸시가 어차피 건너뛰므로 Gemini를 부르지 않는다.
+  if (await isAlreadyNotified(pushKv, notice)) return { shouldSend: true, summaryText: null };
+
+  const cached = await readCachedAiSummary(pushKv, notice);
+  if (cached) {
+    console.log(JSON.stringify({ message: 'gemini_summary_cache_hit', noticeId: notice.noticeId }));
+    return { shouldSend: true, summaryText: cached.summary };
+  }
+
+  const imageUrls = extractImageUrls(notice.contentsHtml);
+  if (imageUrls.length === 0 && notice.imageUrl) imageUrls.push(notice.imageUrl);
+
+  const summary = await summarizeSundayNotice(gemini, notice, imageUrls, fetchImpl);
+  if (!summary) {
+    console.error(
+      JSON.stringify({
+        message: 'push_blocked_waiting_ai_summary',
+        noticeId: notice.noticeId,
+        reason: 'summary_unavailable',
+      })
+    );
+    return { shouldSend: false, summaryText: null };
+  }
+
+  try {
+    const record: CachedAiSummary = {
+      noticeId: notice.noticeId,
+      imageUrl: notice.imageUrl,
+      summary: summary.summary,
+      highlights: summary.highlights,
+      model: gemini.model?.trim() || GEMINI_DEFAULT_MODEL,
+      createdAt: now.toISOString(),
+    };
+    await pushKv.put(aiSummaryCacheKey(notice.noticeId), JSON.stringify(record), {
+      expirationTtl: AI_SUMMARY_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'ai_summary_cache_write_failed',
+        noticeId: notice.noticeId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  }
+  return { shouldSend: true, summaryText: summary.summary };
 }
 
 export function isKstFriday(now: Date): boolean {
@@ -165,15 +277,50 @@ export async function syncSundayEventToKv(
   if (result.notice?.imageUrl && options?.vapid) {
     const pushTarget = options.pushKv ?? (isPushKvStore(kv) ? kv : null);
     if (pushTarget) {
+      let resolution: PushSummaryResolution;
       try {
-        await notifySubscribersIfNewImage(pushTarget, options.vapid, result.notice, now, fetchImpl);
+        resolution = await resolvePushSummaryText(
+          pushTarget,
+          result.notice,
+          options.gemini,
+          fetchImpl,
+          now
+        );
       } catch (err) {
         console.error(
           JSON.stringify({
-            message: 'push_dispatch_unhandled_error',
+            message: 'push_summary_resolution_failed',
             error: err instanceof Error ? err.message : String(err),
           })
         );
+        resolution = { shouldSend: true, summaryText: null };
+      }
+
+      if (!resolution.shouldSend) {
+        // AI 요약이 아직 없으므로 발송하지 않는다. 스케줄 동기화에서는 실패로 처리해
+        // 다음 시도에서 요약을 다시 확보한 뒤 발송하게 한다.
+        if (options?.throwOnDetailError) {
+          throw new Error('ai_summary_unavailable');
+        }
+      } else {
+        try {
+          await notifySubscribersIfNewImage(
+            pushTarget,
+            options.vapid,
+            result.notice,
+            now,
+            fetchImpl,
+            undefined,
+            resolution.summaryText
+          );
+        } catch (err) {
+          console.error(
+            JSON.stringify({
+              message: 'push_dispatch_unhandled_error',
+              error: err instanceof Error ? err.message : String(err),
+            })
+          );
+        }
       }
     }
   }

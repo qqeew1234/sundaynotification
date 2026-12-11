@@ -11,10 +11,12 @@ import {
   saveArchivedNotice,
 } from '../worker/archive.ts';
 import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
-import { CSP_POLICY } from '../worker/security.ts';
-import { applyMeta } from '../worker/seo.ts';
+import { CSP_POLICY, DEV_CSP_POLICY, isLocalDevHost } from '../worker/security.ts';
+import { applyMeta, ogTagsForPage } from '../worker/seo.ts';
 import { KV_CACHE_KEY, readCachedSundayEvent } from '../worker/sync.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
+import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
+import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
 import type { InitialPage } from '../src/page-types.ts';
 
 const now = new Date('2026-05-25T01:00:00+09:00');
@@ -164,6 +166,49 @@ test('readCachedSundayEvent: 형식이 깨진 캐시 공지는 null 반환(재�
   assert.equal((await readCachedSundayEvent(good))?.notice?.noticeId, 7);
 });
 
+// ---------- ios-install.ts (푸시 안내 노출 판정) ----------
+
+test('isIosNonStandaloneDevice: iOS 탭=true, 설치된 웹앱=false, iPadOS 데스크톱 UA 처리', () => {
+  const iphoneSafari =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+  const ipadOsDesktopSafari =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+  const windowsChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+  const androidChrome =
+    'Mozilla/5.0 (Linux; Android 14; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+
+  assert.equal(isIosNonStandaloneDevice(iphoneSafari, 5, false), true);
+  assert.equal(isIosNonStandaloneDevice(iphoneSafari, 5, true), false);
+  // iPadOS: Macintosh UA + 터치 → 탭 상태, standalone이면 설치된 웹앱
+  assert.equal(isIosNonStandaloneDevice(ipadOsDesktopSafari, 5, false), true);
+  assert.equal(isIosNonStandaloneDevice(ipadOsDesktopSafari, 5, true), false);
+  // 실제 Mac은 터치 포인트가 없음
+  assert.equal(isIosNonStandaloneDevice(ipadOsDesktopSafari, 0, false), false);
+  assert.equal(isIosNonStandaloneDevice(windowsChrome, 10, false), false);
+  assert.equal(isIosNonStandaloneDevice(androidChrome, 5, false), false);
+});
+
+test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {
+  assert.equal(computeScrollProgress(0, 2000, 1000), 0);
+  assert.equal(computeScrollProgress(500, 2000, 1000), 0.5);
+  assert.equal(computeScrollProgress(1000, 2000, 1000), 1);
+  assert.equal(computeScrollProgress(1500, 2000, 1000), 1);
+  assert.equal(computeScrollProgress(-50, 2000, 1000), 0);
+  // 스크롤바가 없는 짧은 페이지: 다 찬 게이지로 보이지 않게 0
+  assert.equal(computeScrollProgress(0, 800, 1000), 0);
+  assert.equal(computeScrollProgress(0, 1000, 1000), 0);
+});
+
+test('nextHeaderVisible: 최상단 표시, 아래 스크롤 숨김, 위 스크롤 표시, 미세 움직임 유지', () => {
+  assert.equal(nextHeaderVisible(0, 0, false), true);
+  assert.equal(nextHeaderVisible(100, 24, false), true);
+  assert.equal(nextHeaderVisible(100, 300, true), false);
+  assert.equal(nextHeaderVisible(300, 100, false), true);
+  assert.equal(nextHeaderVisible(300, 302, false), false);
+  assert.equal(nextHeaderVisible(300, 302, true), true);
+});
+
 // ---------- seo.ts ----------
 
 test('applyMeta: 이벤트 페이지 og/twitter 메타 교체 및 not-found noindex/canonical 제거', () => {
@@ -178,6 +223,18 @@ test('applyMeta: 이벤트 페이지 og/twitter 메타 교체 및 not-found noin
   assert.match(notFound, /name="robots" content="noindex,follow"/);
 });
 
+test('ogTagsForPage: AI 요약이 있으면 설명에 사용하고 포스터 이미지는 그대로 유지', () => {
+  const page = { kind: 'event', event: sampleNotice(1421, '특별 이벤트'), refreshedAt: now.toISOString() } as const;
+  const withAi = ogTagsForPage(page, { summary: '코인 100개를 받을 수 있어요.', highlights: ['코인 100개'] });
+  assert.equal(withAi?.description, '코인 100개를 받을 수 있어요.');
+  assert.equal(withAi?.image, 'https://cdn.example.com/sunday.png');
+
+  const withoutAi = ogTagsForPage(page, null);
+  assert.match(withoutAi?.description || '', /2026-05-24 10:00부터 2026-05-24 23:59까지 진행하는 특별 이벤트/);
+
+  assert.equal(ogTagsForPage({ kind: 'not-found' }), null);
+});
+
 // ---------- worker 엔드포인트 / SSR 라우팅 ----------
 
 test('GET /api/health: 200 + 보안 헤더(CSP) 포함', async () => {
@@ -186,6 +243,21 @@ test('GET /api/health: 200 + 보안 헤더(CSP) 포함', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('Content-Security-Policy'), CSP_POLICY);
   assert.deepEqual(await res.json(), { status: 'ok', service: 'sundaynotification' });
+});
+
+test('로컬 dev 호스트: DEV CSP 적용 + HSTS 없음, 운영 호스트는 기존 CSP 유지', async () => {
+  assert.equal(isLocalDevHost('localhost'), true);
+  assert.equal(isLocalDevHost('127.0.0.1'), true);
+  assert.equal(isLocalDevHost('sundaynotification.yunyun.page'), false);
+  assert.ok(DEV_CSP_POLICY.includes("'unsafe-inline'"));
+  assert.ok(!DEV_CSP_POLICY.includes('upgrade-insecure-requests'));
+
+  const handler = createHandler({ renderPage: stubRenderPage });
+  const env = createEnv(createMockKv());
+  const res = await handler.fetch(new Request('http://127.0.0.1:5173/api/health'), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Security-Policy'), DEV_CSP_POLICY);
+  assert.equal(res.headers.get('Strict-Transport-Security'), null);
 });
 
 test('public/_headers 의 CSP 가 worker CSP_POLICY 와 일치', async () => {
@@ -322,6 +394,16 @@ test('HEAD /events: 본문 없이 200', async () => {
   const res = await fetchApp('/events', { method: 'HEAD' });
   assert.equal(res.status, 200);
   assert.equal(await res.text(), '');
+});
+
+test('Vite dev 내부 경로(/@vite/client 등)는 로컬에서 404 SSR로 가로채지 않고 ASSETS로 위임', async () => {
+  const handler = createHandler({ renderPage: stubRenderPage });
+  const env = createEnv(createMockKv());
+  for (const path of ['/@vite/client', '/@react-refresh']) {
+    const res = await handler.fetch(new Request(`http://127.0.0.1:5173${path}`), env);
+    const body = await res.text();
+    assert.ok(!body.includes('data-page-kind="not-found"'), `${path} should delegate to ASSETS`);
+  }
 });
 
 test('알 수 없는 페이지 경로: 소프트 404 대신 404 SSR, 없는 자산 경로는 404', async () => {
