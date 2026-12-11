@@ -36,11 +36,16 @@ export interface SundayEventNotice {
   endAt: string;
   dateEventEnd: string;
   contentsHtml: string;
+  // KV(sunday:ai-summary:v1:{noticeId})에 저장된 AI 요약. API/SSR 응답 조립 시점에만
+  // 채워 넣는 읽기 전용 필드이며, 원본 공지(KV 캐시/아카이브)에는 저장하지 않는다.
+  summary?: string;
 }
 
 export interface SundayEventApiResponse {
   status: 'ok' | 'unconfigured' | 'error';
   notice: SundayEventNotice | null;
+  // notice와 동일한 AI 요약의 최상위 미러. 공지 없음/요약 없음이면 null.
+  summary: string | null;
   showShowcase: boolean;
   showcase: ShowcaseInfo;
   fetchedAt: string;
@@ -249,6 +254,8 @@ export async function fetchSundayEvent(
   return {
     status: 'ok',
     notice,
+    // Nexon 응답에는 요약이 없다. sync가 KV 캐시의 AI 요약을 채워 넣는다.
+    summary: null,
     showShowcase: shouldShowShowcase(now),
     showcase: SHOWCASE_INFO,
     fetchedAt: now.toISOString(),

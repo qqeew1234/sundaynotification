@@ -11,6 +11,8 @@ import {
 import type { VapidConfig } from './push.ts';
 import type { GeminiConfig } from './gemini.ts';
 import {
+  attachAiSummary,
+  readCachedAiSummary,
   readCachedSundayEvent,
   runScheduledSync,
   syncSundayEventToKv,
@@ -103,6 +105,7 @@ function emptyBody(
   return {
     status,
     notice: null,
+    summary: null,
     showShowcase: shouldShowShowcase(now),
     showcase: SHOWCASE_INFO,
     fetchedAt: now.toISOString(),
@@ -163,7 +166,10 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           await saveArchivedNotice(env.SUNDAY_KV, cached.notice, new Date(cached.fetchedAt), now);
         }
       }
-      return Response.json(toApiResponse(cached, now), {
+      const summaryText = cached.notice
+        ? (await readCachedAiSummary(env.SUNDAY_KV, cached.notice))?.summary ?? null
+        : null;
+      return Response.json(toApiResponse(cached, now, summaryText), {
         status: 200,
         headers: {
           'Cache-Control': 'no-cache',
@@ -254,7 +260,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         }
       }
       const records = await listArchivedNotices(env.SUNDAY_KV, now);
-      return deps.renderPage(request, env, { kind: 'archive', events: records.map((record) => record.notice) });
+      const events = await Promise.all(records.map((record) => attachAiSummary(env.SUNDAY_KV, record.notice)));
+      return deps.renderPage(request, env, { kind: 'archive', events });
     }
     const eventMatch = /^\/events\/(\d+)\/?$/.exec(url.pathname);
     if (eventMatch) {
@@ -274,7 +281,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       }
       const record = await getArchivedNotice(env.SUNDAY_KV, Number(eventMatch[1]), now);
       if (!record) return deps.renderPage(request, env, { kind: 'not-found' }, 404);
-      return deps.renderPage(request, env, { kind: 'event', event: record.notice, refreshedAt: record.refreshedAt });
+      const event = await attachAiSummary(env.SUNDAY_KV, record.notice);
+      return deps.renderPage(request, env, { kind: 'event', event, refreshedAt: record.refreshedAt });
     }
     if (url.pathname.startsWith('/events/')) {
       return deps.renderPage(request, env, { kind: 'not-found' }, 404);
@@ -377,7 +385,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           headers: { 'Cache-Control': 'no-store' },
         });
       } else {
-        const events = (await listArchivedNotices(env.SUNDAY_KV)).map((record) => record.notice);
+        const records = await listArchivedNotices(env.SUNDAY_KV);
+        const events = await Promise.all(records.map((record) => attachAiSummary(env.SUNDAY_KV, record.notice)));
         response = Response.json({ events }, { headers: { 'Cache-Control': 'public, max-age=60' } });
       }
     } else if (path === '/api/push/vapid-public-key') {

@@ -12,8 +12,9 @@ import {
 } from '../worker/archive.ts';
 import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
 import { CSP_POLICY, DEV_CSP_POLICY, isLocalDevHost } from '../worker/security.ts';
-import { applyMeta, ogTagsForPage } from '../worker/seo.ts';
-import { KV_CACHE_KEY, readCachedSundayEvent } from '../worker/sync.ts';
+import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage } from '../worker/seo.ts';
+import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
+import { buildShareText, shareUrlForNotice } from '../src/share.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
 import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
@@ -49,7 +50,7 @@ function createMockKv(initial: Record<string, unknown> = {}): ArchiveKv {
   };
 }
 
-function sampleNotice(id = 1421, title = '[썬데이 메이플] 테스트'): SundayEventNotice {
+function sampleNotice(id = 1421, title = '[썬데이 메이플] 테스트', summary?: string): SundayEventNotice {
   return {
     noticeId: id,
     title,
@@ -59,6 +60,7 @@ function sampleNotice(id = 1421, title = '[썬데이 메이플] 테스트'): Sun
     endAt: '2026-05-24 23:59',
     dateEventEnd: '2026-05-24T23:59:00+09:00',
     contentsHtml: '<p>공지 내용</p><img src="https://cdn.example.com/sunday.png">',
+    ...(summary !== undefined ? { summary } : {}),
   };
 }
 
@@ -115,6 +117,13 @@ test('saveArchivedNotice: 더 오래된 fetchedAt 은 기존 레코드를 덮어
   await saveArchivedNotice(kv, sampleNotice(1, '구 제목'), new Date(now.getTime() - day));
   const record = await getArchivedNotice(kv, 1, now);
   assert.equal(record?.notice.title, '최신 제목');
+});
+
+test('saveArchivedNotice: 응답 조립용 summary는 저장하지 않음', async () => {
+  const kv = createMockKv();
+  await saveArchivedNotice(kv, sampleNotice(3, '요약 포함 공지', '저장되면 안 되는 요약'), now);
+  const record = await getArchivedNotice(kv, 3, now);
+  assert.equal(record?.notice.summary, undefined);
 });
 
 test('listArchivedNotices: 30일 초과 레코드 삭제 및 제외, 최신 종료일 순 정렬', async () => {
@@ -245,6 +254,90 @@ test('ogTagsForPage: AI 요약이 있으면 설명에 사용하고 포스터 이
   assert.equal(ogTagsForPage({ kind: 'not-found' }), null);
 });
 
+test('ogTagsForPage/applyMeta: 공지에 실린 summary가 날짜 템플릿보다 최우선', () => {
+  const eventWithSummary = sampleNotice(1421, '특별 이벤트', '공지 요약 문장이에요.');
+  const page = { kind: 'event', event: eventWithSummary, refreshedAt: now.toISOString() } as const;
+  // 인자로 넘긴 요약보다 공지의 summary가 먼저 쓰인다
+  assert.equal(ogTagsForPage(page, { summary: '전달 인자 요약' })?.description, '공지 요약 문장이에요.');
+  assert.equal(ogTagsForPage(page, null)?.description, '공지 요약 문장이에요.');
+
+  // HTMLRewriter를 거치지 않는 정규식 주입(applyMeta) 경로에서도 요약이 og:description에 들어간다
+  const eventHtml = applyMeta(SHELL, page);
+  assert.match(eventHtml, /property="og:description" content="공지 요약 문장이에요\."/);
+  assert.doesNotMatch(eventHtml, /2026-05-24 10:00부터/);
+
+  // 홈 페이지도 최신 공지의 요약을 og:description으로 쓴다
+  const homeHtml = applyMeta(SHELL, {
+    kind: 'home',
+    data: {
+      status: 'ok',
+      notice: eventWithSummary,
+      summary: '공지 요약 문장이에요.',
+      showShowcase: false,
+      showcase: { title: '', dateText: '' },
+      fetchedAt: now.toISOString(),
+    },
+  });
+  assert.match(homeHtml, /property="og:description" content="공지 요약 문장이에요\."/);
+});
+
+test('applyOgTagsViaRewriter: HTMLRewriter 경로로 og:description에 AI 요약 주입', () => {
+  const contents = new Map<string, string>();
+  class FakeElement {
+    readonly selector: string;
+    constructor(selector: string) {
+      this.selector = selector;
+    }
+    setAttribute(_name: string, value: string): void {
+      contents.set(this.selector, value);
+    }
+  }
+  class FakeRewriter {
+    on(
+      selector: string,
+      handlers: { element(element: FakeElement): void }
+    ): FakeRewriter {
+      handlers.element(new FakeElement(selector));
+      return this;
+    }
+    transform(response: Response): Response {
+      return response;
+    }
+  }
+  const g = globalThis as { HTMLRewriter?: unknown };
+  const original = g.HTMLRewriter;
+  g.HTMLRewriter = FakeRewriter;
+  try {
+    const page = {
+      kind: 'event',
+      event: sampleNotice(1421, '특별 이벤트', '공지 요약 문장이에요.'),
+      refreshedAt: now.toISOString(),
+    } as const;
+    applyOgTagsViaRewriter(new Response(SHELL), ogTagsForPage(page, null));
+  } finally {
+    g.HTMLRewriter = original;
+  }
+  assert.equal(contents.get('meta[property="og:description"]'), '공지 요약 문장이에요.');
+  assert.equal(contents.get('meta[name="twitter:description"]'), '공지 요약 문장이에요.');
+});
+
+// ---------- share.ts (공유 문구) ----------
+
+test('buildShareText: 요약 + 빈 줄 + ?notice={id} URL 형식, 없으면 기간 문장으로 폴백', () => {
+  assert.equal(shareUrlForNotice(1421), 'https://sundaynotification.yunyun.page/?notice=1421');
+
+  const withSummary = buildShareText(sampleNotice(1421, '특별 이벤트', '코인 100개를 받을 수 있어요.'));
+  assert.equal(
+    withSummary,
+    '[썬데이 메이플]\n코인 100개를 받을 수 있어요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421'
+  );
+
+  const fallback =
+    '[썬데이 메이플]\n2026-05-24 10:00부터 2026-05-24 23:59까지 진행하는 특별 이벤트 이벤트 내용과 공식 공지를 확인하세요.\n\nhttps://sundaynotification.yunyun.page/?notice=1421';
+  assert.equal(buildShareText(sampleNotice(1421, '특별 이벤트')), fallback);
+  assert.equal(buildShareText(sampleNotice(1421, '특별 이벤트', '   ')), fallback);
+});
+
 // ---------- worker 엔드포인트 / SSR 라우팅 ----------
 
 test('GET /api/health: 200 + 보안 헤더(CSP) 포함', async () => {
@@ -295,8 +388,44 @@ test('GET /api/sunday-event: 캐시 없음 + API 키 없음 → 503 unconfigured
   const fetchApp = createApp(createMockKv());
   const res = await fetchApp('/api/sunday-event');
   assert.equal(res.status, 503);
-  const body = (await res.json()) as { status: string };
+  const body = (await res.json()) as { status: string; summary: string | null };
   assert.equal(body.status, 'unconfigured');
+  assert.equal(body.summary, null);
+});
+
+test('GET /api/sunday-event: KV AI 요약이 있으면 summary 필드(최상위+notice)에 포함', async () => {
+  const notice = { ...sampleNotice(1421, '특별 이벤트'), dateEventEnd: '2099-01-01T23:59:00+09:00' };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: '2026-05-24T01:00:00.000Z', notice },
+    [aiSummaryCacheKey(1421)]: {
+      noticeId: 1421,
+      imageUrl: notice.imageUrl,
+      summary: '코인 100개를 받을 수 있어요.',
+      highlights: ['코인 100개'],
+      model: 'test-model',
+      createdAt: '2026-05-24T01:00:00.000Z',
+    },
+  });
+  const res = await createApp(kv)('/api/sunday-event');
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    summary: string | null;
+    notice: { summary?: string } | null;
+  };
+  assert.equal(body.summary, '코인 100개를 받을 수 있어요.');
+  assert.equal(body.notice?.summary, '코인 100개를 받을 수 있어요.');
+
+  // AI 요약 캐시가 없으면 summary는 null로 내려가고 notice에는 붙지 않는다
+  const noSummaryKv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: '2026-05-24T01:00:00.000Z', notice },
+  });
+  const noSummaryRes = await createApp(noSummaryKv)('/api/sunday-event');
+  const noSummaryBody = (await noSummaryRes.json()) as {
+    summary: string | null;
+    notice: { summary?: string } | null;
+  };
+  assert.equal(noSummaryBody.summary, null);
+  assert.equal(noSummaryBody.notice?.summary, undefined);
 });
 
 test('GET /api/push/vapid-public-key: 키 유무에 따른 200/503', async () => {

@@ -12,9 +12,13 @@ export interface PageMetadata {
 
 export function pageMetadata(page: InitialPage): PageMetadata {
   if (page.kind === 'event' && page.event) {
+    const summary = page.event.summary?.trim();
     return {
       title: `${page.event.title} | 일요일 요정`,
-      description: `${page.event.startAt}부터 ${page.event.endAt}까지 진행하는 ${page.event.title} 이벤트 내용과 공식 공지를 확인하세요.`,
+      // 메타 설명(정규식 주입 경로)도 HTMLRewriter 경로와 동일하게 AI 요약을 최우선으로 쓴다.
+      description: summary
+        ? clampOgDescription(summary)
+        : `${page.event.startAt}부터 ${page.event.endAt}까지 진행하는 ${page.event.title} 이벤트 내용과 공식 공지를 확인하세요.`,
       canonical: `${SITE_ORIGIN}/events/${page.event.noticeId}`,
       image: page.event.imageUrl || undefined,
     };
@@ -29,9 +33,12 @@ export function pageMetadata(page: InitialPage): PageMetadata {
   if (page.kind === 'not-found') {
     return { title: '이벤트를 찾을 수 없습니다 | 일요일 요정', description: '요청한 썬데이 메이플 이벤트를 찾을 수 없습니다.', canonical: `${SITE_ORIGIN}/` };
   }
+  const homeSummary = page.kind === 'home' ? page.data.notice?.summary?.trim() : undefined;
   return {
     title: '일요일 요정 - 썬데이 메이플 알리미',
-    description: '이번 주 썬데이 메이플 이벤트 일정과 공지 내용을 확인하고 알림을 받아보세요.',
+    description: homeSummary
+      ? clampOgDescription(homeSummary)
+      : '이번 주 썬데이 메이플 이벤트 일정과 공지 내용을 확인하고 알림을 받아보세요.',
     canonical: `${SITE_ORIGIN}/`,
   };
 }
@@ -105,8 +112,8 @@ function clampOgDescription(text: string): string {
 }
 
 // 공유 미리보기(OG/Twitter Card)용 동적 태그 값.
-// 대표 이벤트가 있으면 제목·포스터와 함께, AI 요약(sunday:ai-summary 캐시)이 있으면
-// 그 요약문을 설명으로 사용한다. 요약이 없으면 기간 템플릿 문장으로 폴백하고,
+// 대표 이벤트가 있으면 제목·포스터와 함께, AI 요약이 있으면 그 요약문을 설명으로 사용한다.
+// 요약 출처 우선순위: 공지에 실린 summary(handler가 KV 캐시에서 채움) → aiSummary 인자(KV 직접 조회) → 기간 템플릿.
 // 대표 이벤트 자체가 없으면 null을 반환해 정적 기본 OG 태그(index.html)로 폴백한다.
 export function ogTagsForPage(
   page: InitialPage,
@@ -114,7 +121,7 @@ export function ogTagsForPage(
 ): OgTags | null {
   const featured = featuredEventForPage(page);
   if (!featured) return null;
-  const aiText = aiSummary?.summary?.trim();
+  const aiText = featured.summary?.trim() || aiSummary?.summary?.trim();
   return {
     title: `${featured.title} | 일요일 요정`,
     description: aiText

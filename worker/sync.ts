@@ -260,7 +260,22 @@ async function writeSyncState(kv: KvStore, state: SyncState): Promise<void> {
   }
 }
 
-export function toApiResponse(cached: CachedSundayEvent, now: Date): SundayEventApiResponse {
+// KV에 캐시된 AI 요약을 공지 복사본에 실어 반환한다 (원본 객체는 변형하지 않음).
+// 요약이 없으면 원본 공지를 그대로 반환한다.
+export async function attachAiSummary(
+  kv: KvStore,
+  notice: SundayEventNotice
+): Promise<SundayEventNotice> {
+  const cached = await readCachedAiSummary(kv, notice);
+  const summary = cached?.summary?.trim();
+  return summary ? { ...notice, summary } : notice;
+}
+
+export function toApiResponse(
+  cached: CachedSundayEvent,
+  now: Date,
+  summaryText?: string | null
+): SundayEventApiResponse {
   let activeNotice = cached.notice;
   if (activeNotice?.dateEventEnd) {
     const endMs = Date.parse(activeNotice.dateEventEnd);
@@ -268,9 +283,11 @@ export function toApiResponse(cached: CachedSundayEvent, now: Date): SundayEvent
       activeNotice = null;
     }
   }
+  const summary = activeNotice ? summaryText?.trim() || null : null;
   return {
     status: 'ok',
-    notice: activeNotice,
+    notice: summary && activeNotice ? { ...activeNotice, summary } : activeNotice,
+    summary,
     showShowcase: shouldShowShowcase(now),
     showcase: SHOWCASE_INFO,
     fetchedAt: cached.fetchedAt,
@@ -362,7 +379,20 @@ export async function syncSundayEventToKv(
     }
   }
 
-  return result;
+  // 응답에는 푸시/공유/OG 공용으로 쓰는 AI 요약을 실어 보낸다.
+  // ensuredSummary가 undefined(Gemini 미설정)인 경우에도 KV 캐시에 기존 요약이
+  // 있으면 읽어 내려가며, 원본 공지 객체(result.notice)는 저장된 그대로 둔다.
+  const summaryText =
+    ensuredSummary !== undefined
+      ? ensuredSummary?.summary?.trim() || null
+      : result.notice
+        ? (await readCachedAiSummary(kv, result.notice))?.summary?.trim() || null
+        : null;
+  return {
+    ...result,
+    summary: summaryText,
+    notice: summaryText && result.notice ? { ...result.notice, summary: summaryText } : result.notice,
+  };
 }
 
 export async function runScheduledSync(

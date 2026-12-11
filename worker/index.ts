@@ -54,8 +54,10 @@ async function renderPage(
   });
   // 최신 이벤트 + AI 요약 기준 동적 OG 주입 (요약/데이터 없으면 템플릿·정적 태그 폴백)
   // AI 요약은 공유 시점이 아니라 넥슨 동기화 시점에 생성·캐시된 것만 사용한다.
+  // handler가 이미 공지에 요약을 채웠으면 ogTagsForPage가 그 값을 우선하므로 KV 재조회는 생략한다.
   const featured = featuredEventForPage(page);
-  const aiSummary = featured ? await readCachedAiSummary(env.SUNDAY_KV, featured) : null;
+  const needsSummaryLookup = Boolean(featured && !featured.summary?.trim());
+  const aiSummary = needsSummaryLookup && featured ? await readCachedAiSummary(env.SUNDAY_KV, featured) : null;
   return applyOgTagsViaRewriter(response, ogTagsForPage(page, aiSummary));
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatKstDateTime } from '../worker/nexon.ts';
-import type { SundayEventApiResponse } from '../worker/nexon.ts';
+import type { SundayEventApiResponse, SundayEventNotice } from '../worker/nexon.ts';
+import { buildShareText } from './share.ts';
 import type { InitialPage } from './page-types.ts';
 import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { EmptyState } from './components/EmptyState.tsx';
@@ -75,12 +76,13 @@ export default function App({ initialPage }: AppProps = {}) {
     </button>
   );
 
-  // 현재 페이지(우리 사이트) URL을 공유한다 — 공식 공지 주소가 아니다.
-  const shareLink = async (title: string) => {
-    const url = window.location.href;
+  // AI 요약 + ?notice={noticeId} 링크를 합친 공유 문구를 만든다 — 공식 공지 주소가 아니다.
+  // 안드로이드 카카오톡은 url을 분리해 넘기면 text를 무시하므로 url 속성을 넘기지 않는다.
+  const shareLink = async (notice: SundayEventNotice) => {
+    const text = buildShareText(notice);
     if (navigator.share) {
       try {
-        await navigator.share({ title, text: `${title} | 일요일 요정`, url });
+        await navigator.share({ title: notice.title, text });
         return;
       } catch (err) {
         // 사용자가 시트를 닫은 경우(AbortError)는 조용히 종료, 그 외 실패는 복사로 폴백
@@ -88,8 +90,8 @@ export default function App({ initialPage }: AppProps = {}) {
       }
     }
     try {
-      await navigator.clipboard.writeText(url);
-      showToast('링크를 복사했어요');
+      await navigator.clipboard.writeText(text);
+      showToast('공유 문구를 복사했어요');
     } catch {
       showToast('공유에 실패했어요');
     }
@@ -131,7 +133,7 @@ export default function App({ initialPage }: AppProps = {}) {
           notice={initialPage.event}
           showShowcase={false}
           showcase={{ title: '', dateText: '' }}
-          onShare={(title) => void shareLink(title)}
+          onShare={(notice) => void shareLink(notice)}
           headingLevel={1}
         />
         <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
@@ -180,7 +182,7 @@ export default function App({ initialPage }: AppProps = {}) {
           notice={data.notice}
           showShowcase={data.showShowcase}
           showcase={data.showcase}
-          onShare={(title) => void shareLink(title)}
+          onShare={(notice) => void shareLink(notice)}
           headingLevel={1}
         />
       );

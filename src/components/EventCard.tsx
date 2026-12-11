@@ -7,7 +7,7 @@ interface EventCardProps {
   notice: SundayEventNotice;
   showShowcase: boolean;
   showcase: ShowcaseInfo;
-  onShare: (title: string) => void;
+  onShare: (notice: SundayEventNotice) => void;
   headingLevel?: 1 | 2;
 }
 
@@ -81,7 +81,7 @@ export function EventCard({ notice, showShowcase, showcase, onShare, headingLeve
               <span className="event-action-label-short">공지</span>
             </a>
           )}
-          <button type="button" className="glass-btn" onClick={() => onShare(notice.title)}>
+          <button type="button" className="glass-btn" onClick={() => onShare(notice)}>
             <ShareIcon size={16} />
             <span className="share-label">공유하기</span>
           </button>

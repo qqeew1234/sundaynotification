@@ -41,8 +41,11 @@ export async function saveArchivedNotice(
     const fetchedAtMs = fetchedAt.getTime();
     if (Number.isFinite(currentRefreshMs) && currentRefreshMs >= fetchedAtMs) return;
     if (storedAt.getTime() - fetchedAtMs >= ARCHIVE_MAX_AGE_MS) return;
+    // AI 요약(summary)은 응답 조립 시점에 KV 캐시에서 채우는 읽기 전용 필드이므로 저장하지 않는다.
+    const storedNotice: SundayEventNotice = { ...notice };
+    delete storedNotice.summary;
     const record: ArchivedSundayEvent = {
-      notice,
+      notice: storedNotice,
       archivedAt: existing?.archivedAt ?? fetchedAt.toISOString(),
       refreshedAt: fetchedAt.toISOString(),
     };
