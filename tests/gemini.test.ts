@@ -285,13 +285,15 @@ test('summarizeSundayNotice: 실패 케이스 모두 null 반환 (던지지 않�
 
 test('buildSundayPushPayload: 요약 유무에 따른 body 조합', () => {
   const notice = sundayNotice();
-  const base = `${notice.title} (${notice.startAt} ~ ${notice.endAt})`;
+  const fallback = '새로운 썬데이 메이플 이벤트가 도착했어요!';
 
-  assert.equal(buildSundayPushPayload(notice).body, base);
-  assert.equal(buildSundayPushPayload(notice, null).body, base);
-  assert.equal(buildSundayPushPayload(notice, '   ').body, base);
-  assert.equal(buildSundayPushPayload(notice, '  코인 100개 지급  ').body, `${base}\n코인 100개 지급`);
+  assert.equal(buildSundayPushPayload(notice).body, fallback);
+  assert.equal(buildSundayPushPayload(notice, null).body, fallback);
+  assert.equal(buildSundayPushPayload(notice, '   ').body, fallback);
+  assert.equal(buildSundayPushPayload(notice, '  코인 100개 지급  ').body, '코인 100개 지급');
   assert.equal(buildSundayPushPayload(notice).image, notice.imageUrl);
+  assert.equal(buildSundayPushPayload(notice).title, '5월 24일(일) 썬데이 메이플');
+  assert.equal('icon' in buildSundayPushPayload(notice), false);
 });
 
 // ---------- sync.ts 통합 ----------

@@ -163,14 +163,23 @@ export async function isAlreadyNotified(
   }
 }
 
+const PUSH_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function formatPushTitle(startAt: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(startAt.trim());
+  if (!match) return '썬데이 메이플';
+  const [, year, month, day] = match;
+  const weekday =
+    PUSH_WEEKDAYS[new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).getUTCDay()];
+  return `${Number(month)}월 ${Number(day)}일(${weekday}) 썬데이 메이플`;
+}
+
 export function buildSundayPushPayload(notice: SundayEventNotice, summaryText?: string | null) {
-  const baseBody = `${notice.title} (${notice.startAt} ~ ${notice.endAt})`;
   const summary = summaryText?.trim();
   return {
-    title: '일요일 요정 · 썬데이 메이플',
-    body: summary ? `${baseBody}\n${summary}` : baseBody,
+    title: formatPushTitle(notice.startAt),
+    body: summary || '새로운 썬데이 메이플 이벤트가 도착했어요!',
     image: notice.imageUrl,
-    icon: `${SITE_ORIGIN}/favicon.png?v=2`,
     badge: `${SITE_ORIGIN}/favicon.png?v=2`,
     url: `${SITE_ORIGIN}/`,
     noticeUrl: notice.url,

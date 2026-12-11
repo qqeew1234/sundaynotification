@@ -1,8 +1,7 @@
 self.addEventListener('push', (event) => {
   let payload = {
-    title: '일요일 요정 · 썬데이 메이플',
+    title: '썬데이 메이플',
     body: '새로운 썬데이 메이플 이벤트가 도착했어요!',
-    icon: '/favicon.png',
     badge: '/favicon.png',
     image: '',
     url: '/',
@@ -24,7 +23,6 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body,
-    icon: payload.icon || '/favicon.png',
     badge: payload.badge || '/favicon.png',
     tag: payload.tag || 'sunday-maple',
     renotify: true,
@@ -36,6 +34,8 @@ self.addEventListener('push', (event) => {
 
   if (payload.image && /^https:\/\//i.test(payload.image)) {
     options.image = payload.image;
+  } else {
+    options.icon = payload.icon || '/favicon.png';
   }
 
   event.waitUntil(self.registration.showNotification(payload.title, options));
