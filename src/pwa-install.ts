@@ -10,6 +10,12 @@ export interface BeforeInstallPromptEventLike extends Event {
   readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+// 최신 Web Install API (navigator.install). beforeinstallprompt가 늦게/안 오는
+// 모바일 브라우저에서 사용자 클릭으로 바로 네이티브 설치 대화상을 띄울 수 있다.
+export interface NavigatorInstallLike {
+  install?: () => Promise<unknown>;
+}
+
 // 이미 PWA로 실행 중인지: display-mode: standalone(설치된 앱/브라우저) 또는
 // iOS Safari의 navigator.standalone === true.
 export function isStandaloneDisplay(
@@ -46,4 +52,29 @@ export function resolvePwaInstallAvailability(input: {
   if (input.isIosNonStandalone) return 'ios';
   if (input.isAndroidMobileBrowser) return 'fallback';
   return 'hidden';
+}
+
+export type PwaInstallAction =
+  | 'none'
+  | 'native-prompt'
+  | 'navigator-install'
+  | 'ios-guide'
+  | 'android-guide';
+
+// 설치 버튼 클릭 시 동작 우선순위:
+// standalone 없음 → iOS는 안내 모달 → 캡처된 beforeinstallprompt가 있으면 네이티브 prompt()
+// → 없으면 navigator.install() 시도 → 마지막으로 Android 메뉴 안내 모달.
+export function resolvePwaInstallAction(input: {
+  isStandalone: boolean;
+  isIosNonStandalone: boolean;
+  isAndroidMobileBrowser: boolean;
+  hasDeferredPrompt: boolean;
+  hasNavigatorInstall: boolean;
+}): PwaInstallAction {
+  if (input.isStandalone) return 'none';
+  if (input.isIosNonStandalone) return 'ios-guide';
+  if (input.hasDeferredPrompt) return 'native-prompt';
+  if (input.hasNavigatorInstall) return 'navigator-install';
+  if (input.isAndroidMobileBrowser) return 'android-guide';
+  return 'none';
 }

@@ -2,6 +2,7 @@
   "name": "일요일 요정",
   "short_name": "일요일 요정",
   "description": "이번 주 썬데이 메이플 이벤트를 한눈에 확인하고 알림을 받아보세요.",
+  "id": "/",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#141b3d",

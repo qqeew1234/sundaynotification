@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { InstallGuidePlatform } from '../hooks/usePwaInstall.ts';
 import { CloseIcon, DownloadIcon, MoreVerticalIcon, PlusIcon, ShareIcon } from './icons.tsx';
 
-// iOS Safari '홈 화면에 추가' 순서. 알림 안내 모달(iOS 분기)에서도 같은 단계를 쓴다.
+// iOS(Safari·Chrome) '홈 화면에 추가' 순서. 알림 안내 모달(iOS 분기)에서도 같은 단계를 쓴다.
 export function IosInstallSteps() {
   return (
     <ol className="ios-install-steps">
@@ -13,9 +13,9 @@ export function IosInstallSteps() {
           <ShareIcon size={20} />
         </span>
         <span className="ios-install-step-text">
-          하단(또는 상단)의 공유 아이콘 누르기
+          공유 버튼 누르기
           <span className="ios-install-step-sub">
-            Safari 아래쪽 도구막대(또는 주소창 옆)의 공유 버튼을 눌러요.
+            Safari는 화면 아래(또는 위) 툴바, Chrome은 주소창 오른쪽의 공유 아이콘을 눌러요.
           </span>
         </span>
       </li>
@@ -25,9 +25,9 @@ export function IosInstallSteps() {
           <PlusIcon size={20} />
         </span>
         <span className="ios-install-step-text">
-          메뉴에서 '홈 화면에 추가' 선택
+          '홈 화면에 추가' 선택
           <span className="ios-install-step-sub">
-            공유 메뉴를 아래로 스크롤하면 있어요.
+            메뉴를 내려 '홈 화면에 추가'를 누른 뒤 오른쪽 위 '추가'를 눌러요.
           </span>
         </span>
       </li>
@@ -41,9 +41,9 @@ export function IosInstallSteps() {
           height={42}
         />
         <span className="ios-install-step-text">
-          홈 화면에 추가된 '일요일 요정' 앱으로 실행해 알림 켜기
+          홈 화면의 '일요일 요정' 앱으로 열어 알림 켜기
           <span className="ios-install-step-sub">
-            추가된 앱을 열어 종 버튼을 켜면 알림을 받아요.
+            추가된 앱을 실행해 종 버튼을 켜면 알림을 받아요.
           </span>
         </span>
       </li>
@@ -89,9 +89,9 @@ export function AndroidInstallSteps() {
           height={42}
         />
         <span className="ios-install-step-text">
-          홈 화면에 추가된 '일요일 요정' 앱으로 실행해 알림 켜기
+          홈 화면에 추가된 '일요일 요정' 앱으로 바로 열기
           <span className="ios-install-step-sub">
-            추가된 앱을 열어 종 버튼을 켜면 알림을 받아요.
+            추가된 앱 아이콘을 누르면 바로 실행돼요.
           </span>
         </span>
       </li>
@@ -142,16 +142,14 @@ export function InstallGuideModal({ platform, onClose }: InstallGuideModalProps)
         </div>
         <div className="push-guide-body">
           <p className="push-guide-desc">
-            {platform === 'ios'
-              ? "iPhone·iPad Safari에는 설치 버튼이 없어요. 아래 순서대로 하면 홈 화면에서 '일요일 요정' 앱처럼 열 수 있어요."
-              : "아래 순서대로 하면 홈 화면에서 '일요일 요정' 앱처럼 열 수 있어요."}
+            아래 순서대로 하면 홈 화면에서 '일요일 요정' 앱처럼 열 수 있어요.
           </p>
           {platform === 'ios' ? <IosInstallSteps /> : <AndroidInstallSteps />}
-          <p className="push-guide-note">
-            {platform === 'ios'
-              ? 'iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.'
-              : '브라우저 탭에서는 알림이 오지 않아요. 설치된 앱으로 실행해 종 버튼을 켜 주세요.'}
-          </p>
+          {platform === 'ios' && (
+            <p className="push-guide-note">
+              아이폰/아이패드는 브라우저 탭에서 알림이 오지 않아요. 홈 화면에 추가한 앱으로 열어 알림을 켜 주세요.
+            </p>
+          )}
           <button
             type="button"
             className="glass-btn-primary ios-install-guide-action"

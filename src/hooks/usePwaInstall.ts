@@ -3,9 +3,10 @@ import { isIosNonStandaloneDevice } from '../ios-install.ts';
 import {
   isAndroidMobileBrowserDevice,
   isStandaloneDisplay,
+  resolvePwaInstallAction,
   resolvePwaInstallAvailability,
 } from '../pwa-install.ts';
-import type { BeforeInstallPromptEventLike } from '../pwa-install.ts';
+import type { BeforeInstallPromptEventLike, NavigatorInstallLike } from '../pwa-install.ts';
 
 declare global {
   interface Window {
@@ -128,18 +129,41 @@ export function usePwaInstall() {
   });
 
   const promptInstall = useCallback(async () => {
-    if (isStandaloneRef.current) return;
-    // iOS Safari는 네이티브 설치 프롬프트가 없으므로 안내 모달을 연다.
-    if (isIosNonStandaloneRef.current) {
+    if (typeof window === 'undefined') return;
+    const navWithInstall = window.navigator as Navigator & NavigatorInstallLike;
+    const navigatorInstall = navWithInstall.install;
+    const action = resolvePwaInstallAction({
+      isStandalone: isStandaloneRef.current,
+      isIosNonStandalone: isIosNonStandaloneRef.current,
+      isAndroidMobileBrowser: isAndroidMobileBrowserRef.current,
+      hasDeferredPrompt: deferredPromptRef.current !== null,
+      hasNavigatorInstall: typeof navigatorInstall === 'function',
+    });
+
+    if (action === 'none') return;
+    if (action === 'ios-guide') {
       setInstallGuide('ios');
       return;
     }
-    const deferred = deferredPromptRef.current;
-    if (!deferred) {
-      // Android 모바일에서 이벤트가 아직 안 왔으면 메뉴 설치 안내를 연다.
-      if (isAndroidMobileBrowserRef.current) setInstallGuide('android');
+    if (action === 'android-guide') {
+      setInstallGuide('android');
       return;
     }
+    if (action === 'navigator-install') {
+      try {
+        await navWithInstall.install?.();
+        return;
+      } catch (err) {
+        // 사용자가 설치 대화상을 닫았으면 안내 모달로 이어가지 않는다.
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (isAndroidMobileBrowserRef.current) setInstallGuide('android');
+        return;
+      }
+    }
+
+    // native-prompt: 캡처해 둔 beforeinstallprompt로 네이티브 대화상을 띄운다.
+    const deferred = deferredPromptRef.current;
+    if (!deferred) return;
     try {
       await deferred.prompt();
       await deferred.userChoice;
@@ -148,7 +172,7 @@ export function usePwaInstall() {
     } finally {
       deferredPromptRef.current = null;
       setDeferredPrompt(null);
-      if (typeof window !== 'undefined') window.__pwaDeferredPrompt = null;
+      window.__pwaDeferredPrompt = null;
     }
   }, []);
 

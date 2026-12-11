@@ -209,7 +209,7 @@ export function Header({
                     iPhone·iPad에서는 홈 화면에 추가한 뒤에만 알림을 받을 수 있어요.
                   </p>
                   <IosInstallSteps />
-                  <p className="push-guide-note">iOS 16.4 이상에서만 돼요. 브라우저 탭에서는 알림이 오지 않아요.</p>
+                  <p className="push-guide-note">아이폰/아이패드는 브라우저 탭에서 알림이 오지 않아요. 홈 화면에 추가한 앱으로 열어 알림을 켜 주세요.</p>
                 </>
               ) : isPushSubscribed ? (
                 <>

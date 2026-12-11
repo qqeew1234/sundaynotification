@@ -20,6 +20,7 @@ import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
 import {
   isAndroidMobileBrowserDevice,
   isStandaloneDisplay,
+  resolvePwaInstallAction,
   resolvePwaInstallAvailability,
 } from '../src/pwa-install.ts';
 import { computeScrollProgress, nextHeaderVisible } from '../src/scroll-progress.ts';
@@ -262,9 +263,39 @@ test('isAndroidMobileBrowserDevice: Android 크롬/삼성 인터넷 판정, 데�
   assert.equal(isAndroidMobileBrowserDevice(iphoneSafari), false);
 });
 
+test('resolvePwaInstallAction: 캡처된 프롬프트가 안내 모달보다 우선, 없으면 navigator.install', () => {
+  const base = {
+    isStandalone: false,
+    isIosNonStandalone: false,
+    isAndroidMobileBrowser: false,
+    hasDeferredPrompt: false,
+    hasNavigatorInstall: false,
+  };
+
+  assert.equal(resolvePwaInstallAction({ ...base, isStandalone: true, hasDeferredPrompt: true }), 'none');
+  assert.equal(resolvePwaInstallAction({ ...base, isIosNonStandalone: true, hasDeferredPrompt: true }), 'ios-guide');
+  // 핵심: Android에서 이벤트를 캡처했으면 수동 안내가 아니라 네이티브 prompt()가 먼저다
+  assert.equal(
+    resolvePwaInstallAction({ ...base, isAndroidMobileBrowser: true, hasDeferredPrompt: true, hasNavigatorInstall: true }),
+    'native-prompt'
+  );
+  // 이벤트가 아직 없으면 navigator.install()을 먼저 시도하고, 그것도 없으면 안내 모달이다
+  assert.equal(
+    resolvePwaInstallAction({ ...base, isAndroidMobileBrowser: true, hasNavigatorInstall: true }),
+    'navigator-install'
+  );
+  assert.equal(
+    resolvePwaInstallAction({ ...base, isAndroidMobileBrowser: true }),
+    'android-guide'
+  );
+  assert.equal(resolvePwaInstallAction(base), 'none');
+});
+
 test('manifest icons: purpose any 192x192·512x512가 명시돼 있고 maskable도 포함됨', async () => {
   const raw = await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8');
-  const manifest = JSON.parse(raw) as { icons: { sizes: string; purpose?: string }[] };
+  const manifest = JSON.parse(raw) as { id?: string; icons: { sizes: string; purpose?: string }[] };
+  // navigator.install() 무인자 호출이 현재 문서를 찾을 수 있도록 id를 둔다
+  assert.equal(manifest.id, '/');
   const hasAny = (sizes: string) =>
     manifest.icons.some(
       (icon) => icon.sizes === sizes && (icon.purpose ?? 'any').split(/\s+/).includes('any')
@@ -280,6 +311,24 @@ test('manifest icons: purpose any 192x192·512x512가 명시돼 있고 maskable�
 test('sw.js: fetch 이벤트 리스너 존재 (모바일 브라우저 설치 판정)', async () => {
   const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.match(sw, /addEventListener\('fetch'/);
+});
+
+test('설치 안내 모달 문구: iOS 3단계·하단 문구와 Android 앱 실행 중심 3단계로 분리됨', async () => {
+  const modal = await readFile(new URL('../src/components/InstallGuideModal.tsx', import.meta.url), 'utf8');
+
+  // iOS: Safari·Chrome 공통 3단계
+  assert.match(modal, /공유 버튼 누르기/);
+  assert.match(modal, /Safari는 화면 아래\(또는 위\) 툴바, Chrome은 주소창 오른쪽의 공유 아이콘을 눌러요\./);
+  assert.match(modal, /'홈 화면에 추가' 선택/);
+  assert.match(modal, /메뉴를 내려 '홈 화면에 추가'를 누른 뒤 오른쪽 위 '추가'를 눌러요\./);
+  assert.match(modal, /홈 화면의 '일요일 요정' 앱으로 열어 알림 켜기/);
+  assert.match(modal, /추가된 앱을 실행해 종 버튼을 켜면 알림을 받아요\./);
+  // iOS 하단 문구는 유지된다
+  assert.match(modal, /아이폰\/아이패드는 브라우저 탭에서 알림이 오지 않아요\. 홈 화면에 추가한 앱으로 열어 알림을 켜 주세요\./);
+
+  // Android: 3단계는 앱 실행 편의성 중심, iOS 전용 하단 문구는 Android에 붙지 않는다
+  assert.match(modal, /홈 화면에 추가된 '일요일 요정' 앱으로 바로 열기/);
+  assert.doesNotMatch(modal, /브라우저 탭에서는 알림이 오지 않아요\. 설치된 앱으로 실행해 종 버튼을 켜 주세요\./);
 });
 
 test('index.html apple-touch-icon: 투명 favicon이 아닌 배경이 채워진 아이콘을 가리킴', async () => {
@@ -302,6 +351,12 @@ test('pwa-install-init.js: beforeinstallprompt 조기 캡처 스크립트가 번
   assert.match(init, /pwa:prompt-available/);
   // 푸시 미지원 브라우저에서도 SW(fetch 핸들러)가 등록되도록 한다
   assert.match(init, /serviceWorker.*register\('\/sw\.js'\)/s);
+
+  // 저장 변수명·커스텀 이벤트명이 훅이 읽는 이름과 정확히 일치해야 한다
+  const hook = await readFile(new URL('../src/hooks/usePwaInstall.ts', import.meta.url), 'utf8');
+  assert.match(hook, /window\.__pwaDeferredPrompt/);
+  assert.match(hook, /addEventListener\('pwa:prompt-available', adoptDeferredPrompt\)/);
+  assert.match(hook, /adoptDeferredPrompt\(\);/);
 });
 
 test('computeScrollProgress: 진행률 계산, 짧은 페이지=0(빈 게이지), 오버스크롤 클램프', () => {
