@@ -4,13 +4,10 @@ import { nextHeaderVisible } from '../scroll-progress.ts';
 import { IosInstallSteps } from './InstallGuideModal.tsx';
 import { BellIcon, BellRingIcon, CloseIcon, DownloadIcon, MoonIcon, SunIcon } from './icons.tsx';
 
-const SECRET_MESSAGES = ['♥유진님 사랑해♥', '♥정말루 사랑해♥', '♥세상에서 제일 사랑해♥'];
-
 interface HeaderProps {
   isDark: boolean;
   onToggleTheme: () => void;
   navCurrent: 'home' | 'archive' | null;
-  showToast: (message: string) => void;
   showPushButton: boolean;
   needsIosInstall: boolean;
   isPushSubscribed: boolean;
@@ -25,7 +22,6 @@ export function Header({
   isDark,
   onToggleTheme,
   navCurrent,
-  showToast,
   showPushButton,
   needsIosInstall,
   isPushSubscribed,
@@ -65,12 +61,6 @@ export function Header({
     return () => document.removeEventListener('keydown', onKey);
   }, [pushGuideOpen]);
 
-  // 히든 메시지: 상단 팝업 대신 하단 중앙 토스트로 표시
-  const showSecretMessage = () => {
-    setPushGuideOpen(false);
-    showToast(SECRET_MESSAGES[Math.floor(Math.random() * SECRET_MESSAGES.length)] ?? '');
-  };
-
   const togglePushGuide = () => {
     setPushGuideOpen((v) => !v);
   };
@@ -103,30 +93,34 @@ export function Header({
     <header className="glass-header pill-navbar glass-panel">
       <div className="header-top-row">
         <div className="brand-group">
-          <span className="hub-brand">
-            <a className="hub-brand-link" href="https://yunyun.page" aria-label="윤윤 서비스 허브로 이동">
-              <img
-                src={isDark ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
-                alt=""
-                width={22}
-                height={22}
-                className="hub-brand-img"
-                decoding="async"
-              />
-            </a>
-            <span className="hub-brand-separator" aria-hidden="true">/</span>
-          </span>
-          <button
-            type="button"
-            className="brand-mark top-left-icon"
-            aria-label="숨겨진 메시지 보기"
-            onClick={showSecretMessage}
+          <a
+            className="hub-brand-link"
+            href="https://yunyun.page"
+            aria-label="윤윤 서비스 허브로 이동"
+            draggable={false}
           >
-            <img src="/favicon.svg" alt="" className="brand-mark-img" width={44} height={44} />
-          </button>
-          <div className="brand-text">
-            <p className="brand-title">일요일 요정</p>
-          </div>
+            <img
+              src={isDark ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
+              alt=""
+              width={28}
+              height={28}
+              className="hub-brand-img"
+              draggable={false}
+              decoding="async"
+            />
+          </a>
+          <span className="hub-brand-divider" aria-hidden="true" />
+          <a className="brand-link" href="/" draggable={false}>
+            <img
+              src="/favicon.svg"
+              alt=""
+              className="brand-mark-img"
+              width={28}
+              height={28}
+              draggable={false}
+            />
+            <span className="brand-title">일요일 요정</span>
+          </a>
         </div>
 
         <nav className="site-nav" aria-label="주요 메뉴">

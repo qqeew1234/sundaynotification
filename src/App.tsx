@@ -200,7 +200,6 @@ export default function App({ initialPage }: AppProps = {}) {
                   ? null
                   : 'home'
             }
-            showToast={showToast}
             showPushButton={push.isSupported || push.needsIosInstall}
             needsIosInstall={push.needsIosInstall}
             isPushSubscribed={push.isSubscribed}

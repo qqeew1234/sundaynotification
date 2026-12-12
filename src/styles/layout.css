@@ -28,37 +28,40 @@
   gap: 12px;
 }
 
+/* 브랜드 락업: 플로팅 필 헤더(Compact 프리셋) — 로고 28px, 구분자 16px, 서비스명 16px, gap 8px */
 .brand-group {
   position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
 
-/* 이중 로고: 윤윤 허브 링크 + 흐린 구분자 (현재 서비스 로고보다 작고 은은하게) */
-.hub-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
+.brand-group,
+.brand-group a,
+.brand-group img {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .hub-brand-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   border-radius: 6px;
   line-height: 0;
   text-decoration: none;
 }
 
 .hub-brand-img {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   display: block;
+  flex: none;
   border-radius: 6px;
   opacity: 0.78;
   transition: opacity 0.18s ease;
@@ -69,12 +72,12 @@
   opacity: 1;
 }
 
-.hub-brand-separator {
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 1;
-  opacity: 0.28;
-  user-select: none;
+.hub-brand-divider {
+  width: 1px;
+  height: 16px;
+  flex: none;
+  background: currentColor;
+  opacity: 0.2;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -83,28 +86,56 @@
   }
 }
 
-.brand-mark:active {
-  transform: scale(0.95);
+/* 서비스 로고 + 서비스명은 하나의 링크(/)로 묶는다 */
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
 }
 
 .brand-mark-img {
-  width: 100%;
-  height: 100%;
+  width: 28px;
+  height: 28px;
+  flex: none;
   object-fit: contain;
   display: block;
 }
 
-.brand-text {
-  min-width: 0;
-}
-
 .brand-title {
-  margin: 0;
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 800;
   color: var(--color-text-strong);
   letter-spacing: -0.03em;
   line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* 모바일(< 640px)도 Compact 규격 유지 */
+@media (max-width: 639.98px) {
+  .brand-group {
+    gap: 8px;
+  }
+
+  .hub-brand-img,
+  .brand-mark-img {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hub-brand-divider {
+    height: 16px;
+  }
+
+  .brand-link {
+    gap: 8px;
+  }
+
+  .brand-title {
+    font-size: 16px;
+  }
 }
 
 .header-actions {
@@ -626,23 +657,6 @@
   min-width: 0;
 }
 
-.brand-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  overflow: hidden;
-  padding: 2px;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  cursor: pointer;
-  box-shadow: none;
-  transition: transform 0.12s ease;
-}
-
 /* 우측 아이콘 버튼 (알림, 테마) */
 .glass-btn.icon-btn {
   width: 38px;
@@ -1069,23 +1083,6 @@ body::before {
     flex-wrap: wrap;
   }
 
-  .brand-group {
-    gap: 10px;
-  }
-
-  .hub-brand {
-    gap: 6px;
-  }
-
-  .brand-mark {
-    width: 38px;
-    height: 38px;
-  }
-
-  .brand-title {
-    font-size: 19px;
-  }
-
   .site-nav {
     order: 3;
     margin: 8px auto 0;
@@ -1112,19 +1109,6 @@ body::before {
 
   .glass-header.pill-navbar {
     padding: 8px 10px 8px 14px;
-  }
-
-  .brand-group {
-    gap: 8px;
-  }
-
-  .hub-brand {
-    gap: 5px;
-  }
-
-  .brand-title {
-    font-size: 18px;
-    white-space: nowrap;
   }
 
   .header-actions .glass-btn {
