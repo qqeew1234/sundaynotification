@@ -698,6 +698,53 @@ test('GET /api/sunday-event: 오래된 캐시는 넥슨 수정본으로 재검�
   }
 });
 
+test('POST /internal/sync: SYNC_SECRET 없거나 불일치면 403, GET이면 405 (Workers Cron 미사용, GitHub Actions 전용 트리거)', async () => {
+  const kv = createMockKv();
+  const noSecretApp = createApp(kv, { NEXON_API_KEY: 'test-key' });
+  const noSecret = await noSecretApp('/internal/sync', { method: 'POST', headers: { 'x-sync-secret': 'anything' } });
+  assert.equal(noSecret.status, 403);
+
+  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
+  const wrong = await app('/internal/sync', { method: 'POST', headers: { 'x-sync-secret': 'wrong' } });
+  assert.equal(wrong.status, 403);
+
+  const getRes = await app('/internal/sync', { method: 'GET', headers: { 'x-sync-secret': 'sync-secret-value' } });
+  assert.equal(getRes.status, 405);
+});
+
+test('POST /internal/sync: 올바른 시크릿이면 동기화를 실행하고 결과를 반환', async () => {
+  const kv = createMockKv();
+  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      return Response.json({ event_notice: [] });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await app('/internal/sync', {
+      method: 'POST',
+      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      status: string;
+      scheduled: { action: string };
+      periodic: { action: string };
+    };
+    assert.equal(body.status, 'ok');
+    assert.equal(body.scheduled.action, 'synced');
+    assert.equal(body.periodic.action, 'skipped_fresh');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('GET /api/push/vapid-public-key: 키 유무에 따른 200/503', async () => {
   const kv = createMockKv();
   const ok = await createApp(kv, { VAPID_PUBLIC_KEY: 'test-public-key' })('/api/push/vapid-public-key');

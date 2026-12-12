@@ -63,8 +63,7 @@ async function renderPage(
 
 const handler = createHandler({ renderPage });
 
+// 스케줄링은 GitHub Actions(.github/workflows/sync.yml)가 담당한다. Workers Cron은 사용하지 않는다.
 export default {
   fetch: (request: Request, env: Env) => handler.fetch(request, env),
-  scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) =>
-    handler.scheduled(controller, env, ctx),
 } satisfies ExportedHandler<Env>;

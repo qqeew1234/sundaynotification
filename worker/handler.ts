@@ -37,14 +37,7 @@ export interface WorkerEnv {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   PUSH_TEST_SECRET?: string;
-}
-
-export interface ScheduledLike {
-  scheduledTime: number;
-}
-
-export interface ExecutionContextLike {
-  waitUntil(promise: Promise<unknown>): void;
+  SYNC_SECRET?: string;
 }
 
 export type RenderPageFn = (
@@ -450,6 +443,38 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     );
   }
 
+  // GitHub Actions schedule(.github/workflows/sync.yml)이 15분마다 호출하는 내부 동기화 트리거.
+  // Workers Cron은 사용하지 않는다 (AGENTS.md 참고). SYNC_SECRET 미설정 시 fail-closed 403.
+  async function handleInternalSync(request: Request, env: WorkerEnv): Promise<Response> {
+    const secret = env.SYNC_SECRET?.trim();
+    const provided = request.headers.get('x-sync-secret')?.trim();
+    if (!secret || !provided || provided !== secret) {
+      return Response.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
+    const apiKey = env.NEXON_API_KEY?.trim();
+    if (!apiKey) {
+      console.error(JSON.stringify({ message: 'internal_sync_missing_api_key' }));
+      return Response.json(
+        { error: 'NEXON_API_KEY 시크릿이 설정되지 않았습니다.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    const now = new Date();
+    const syncOptions = {
+      vapid: getVapidConfig(env),
+      gemini: getGeminiConfig(env),
+    };
+    // 순차 실행: 당일 1회 동기화를 먼저 끝낸 뒤 주기적 갱신이 신선도를 보고 건너뛰게 한다.
+    const scheduled = await runScheduledSync(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
+    const periodic = await runPeriodicRefresh(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
+    await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, now, fetch);
+    const ok = scheduled.action !== 'failed' || periodic.action !== 'failed';
+    return Response.json(
+      { status: ok ? 'ok' : 'error', scheduled, periodic },
+      { status: ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   async function handleApiRequest(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
     const path = url.pathname;
     const route = API_ROUTES.find((r) => r.path === path);
@@ -516,6 +541,14 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         withSecurityHeaders(res, { dev: isLocalDevHost(url.hostname) });
 
       try {
+        if (path === '/internal/sync') {
+          if (request.method !== 'POST') {
+            return applyHeaders(
+              Response.json({ error: 'Method not allowed' }, { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } })
+            );
+          }
+          return applyHeaders(await handleInternalSync(request, env));
+        }
         if (path.startsWith('/api/')) {
           return applyHeaders(await handleApiRequest(request, env, url));
         }
@@ -557,27 +590,6 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           Response.json({ error: 'Internal server error' }, { status: 500, headers: { 'Cache-Control': 'no-store' } })
         );
       }
-    },
-
-    async scheduled(controller: ScheduledLike, env: WorkerEnv, ctx: ExecutionContextLike): Promise<void> {
-      const apiKey = env.NEXON_API_KEY?.trim();
-      if (!apiKey) {
-        console.error(JSON.stringify({ message: 'scheduled_sync_missing_api_key' }));
-        return;
-      }
-      const scheduledAt = new Date(controller.scheduledTime);
-      const syncOptions = {
-        vapid: getVapidConfig(env),
-        gemini: getGeminiConfig(env),
-      };
-      ctx.waitUntil(
-        (async () => {
-          // 순차 실행: 당일 1회 동기화를 먼저 끝낸 뒤 주기적 갱신이 신선도를 보고 건너뛰게 한다.
-          await runScheduledSync(env.SUNDAY_KV, apiKey, scheduledAt, fetch, syncOptions);
-          await runPeriodicRefresh(env.SUNDAY_KV, apiKey, scheduledAt, fetch, syncOptions);
-          await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, scheduledAt, fetch);
-        })()
-      );
     },
   };
 }

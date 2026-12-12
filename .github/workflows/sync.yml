@@ -1,0 +1,36 @@
+name: Scheduled Sync
+
+# 주기 동기화는 GitHub Actions schedule이 담당한다 (Workers Cron 사용 금지, AGENTS.md 참고).
+# 15분마다 Worker의 내부 동기화 엔드포인트를 호출한다. GitHub cron은 best-effort라 지연/누락될 수 있으며,
+# 그 경우에도 요청 시점 stale 재검증(handleSundayEvent)이 수정본 반영을 보완한다.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Trigger Worker sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: POST /internal/sync
+        env:
+          SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
+        run: |
+          if [ -z "$SYNC_SECRET" ]; then
+            echo "SYNC_SECRET is not set in GitHub Secrets; skipping sync trigger."
+            exit 1
+          fi
+          curl -fsS -X POST \
+            -H "x-sync-secret: $SYNC_SECRET" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            https://sundaynotification.yunyun.page/internal/sync
+          echo

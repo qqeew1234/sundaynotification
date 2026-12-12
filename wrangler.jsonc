@@ -22,13 +22,6 @@
       "id": "2e82e2ae554740cf92b7f417509f2bc1"
     }
   ],
-  "triggers": {
-    "crons": [
-      "0-15 1 * * *",
-      "20,30,45 1 * * 5",
-      "*/15 * * * *"
-    ]
-  },
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "head_sampling_rate": 1 },
