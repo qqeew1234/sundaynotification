@@ -21,6 +21,7 @@ import {
 import type { PushKvStore, VapidConfig } from '../worker/push.ts';
 import { KV_CACHE_KEY, isKstFriday, runScheduledSync, toApiResponse } from '../worker/sync.ts';
 import type { CachedSundayEvent } from '../worker/sync.ts';
+import { noticeChanges, noticeHash, saveNoticeChange, NOTICE_CHANGE_PREFIX } from '../worker/change.ts';
 
 const now = new Date('2026-05-25T01:00:00+09:00');
 const day = 24 * 60 * 60 * 1000;
@@ -104,6 +105,35 @@ test('썬데이/일요일 필터링과 만료 제외', () => {
 test('가장 최근 시작한 이벤트 선택', () => {
   assert.equal(pickLatestSundayEvent(notices, now)?.notice_id, 2);
   assert.equal(pickLatestSundayEvent([], now), null);
+});
+
+test('공지 변경 감지: 제목·본문·이미지 필드를 각각 판별하고 이력을 저장', async () => {
+  const previous: SundayEventNotice = {
+    noticeId: 900,
+    title: '이전 제목',
+    url: 'https://example.com/900',
+    imageUrl: 'https://cdn.example.com/old.png',
+    startAt: '2026-05-24 10:00',
+    endAt: '2026-05-24 23:59',
+    dateEventEnd: '2026-05-24T23:59:00+09:00',
+    contentsHtml: '<p>이전 내용</p>',
+  };
+  const current = {
+    ...previous,
+    title: '새 제목',
+    imageUrl: 'https://cdn.example.com/new.png',
+    contentsHtml: '<p>새 내용</p>',
+  };
+
+  assert.deepEqual(await noticeChanges(previous, current), ['title', 'contentsHtml', 'imageUrl']);
+  assert.notEqual(await noticeHash(previous), await noticeHash(current));
+
+  const kv = createMockKv();
+  const change = await saveNoticeChange(kv, previous, current, now);
+  assert.deepEqual(change?.changedFields, ['title', 'contentsHtml', 'imageUrl']);
+
+  const keys = await kv.list({ prefix: NOTICE_CHANGE_PREFIX });
+  assert.equal(keys.keys.length, 1);
 });
 
 test('KST 날짜/시간 포맷', () => {

@@ -9,6 +9,7 @@ import { isAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
 import { GEMINI_DEFAULT_MODEL, summarizeSundayNotice } from './gemini.ts';
 import type { GeminiConfig } from './gemini.ts';
+import { noticeHash, saveNoticeChange } from './change.ts';
 
 export const KV_CACHE_KEY = 'sunday:event:v1';
 export const KV_SYNC_STATE_KEY = 'sunday:sync-state:v1';
@@ -20,6 +21,7 @@ export const MAX_ATTEMPTS_PER_DAY = 4; // 평일(토~목) 10:00 KST 1회 + 1분 
 export interface CachedAiSummary {
   noticeId: number;
   imageUrl: string;
+  contentsHash: string;
   summary: string;
   highlights: string[];
   model: string;
@@ -79,6 +81,7 @@ export async function readCachedAiSummary(
     if (
       cached.noticeId !== notice.noticeId ||
       cached.imageUrl !== notice.imageUrl ||
+      cached.contentsHash !== await noticeHash(notice) ||
       typeof cached.summary !== 'string' ||
       !cached.summary.trim() ||
       !Array.isArray(cached.highlights) ||
@@ -133,6 +136,7 @@ async function ensureAiSummary(
   const record: CachedAiSummary = {
     noticeId: notice.noticeId,
     imageUrl: notice.imageUrl,
+    contentsHash: await noticeHash(notice),
     summary: summary.summary,
     highlights: summary.highlights,
     model: gemini.model?.trim() || GEMINI_DEFAULT_MODEL,
@@ -303,6 +307,32 @@ export async function syncSundayEventToKv(
     fetchImpl,
     options?.throwOnDetailError ?? false
   );
+  const previousCache = await readCachedSundayEvent(kv);
+  let detectedChangeHash: string | null = null;
+  let detectedChangeFields: string[] = [];
+  if (previousCache?.notice && result.notice) {
+    try {
+      const change = await saveNoticeChange(kv, previousCache.notice, result.notice, now);
+      if (change) {
+        detectedChangeHash = change.currentHash;
+        detectedChangeFields = change.changedFields;
+        console.log(JSON.stringify({
+          message: 'notice_change_detected',
+          noticeId: change.noticeId,
+          changedFields: change.changedFields,
+          previousHash: change.previousHash,
+          currentHash: change.currentHash,
+        }));
+      }
+    } catch (err) {
+      console.error(JSON.stringify({
+        message: 'notice_change_history_failed',
+        noticeId: result.notice.noticeId,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
+  }
+
   const payload: CachedSundayEvent = {
     notice: result.notice,
     fetchedAt: result.fetchedAt,
@@ -361,7 +391,8 @@ export async function syncSundayEventToKv(
             now,
             fetchImpl,
             undefined,
-            resolution.summaryText
+            resolution.summaryText,
+            detectedChangeFields.includes('contentsHtml') ? detectedChangeHash ?? undefined : undefined
           );
         } catch (err) {
           console.error(

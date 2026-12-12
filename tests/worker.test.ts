@@ -16,6 +16,7 @@ import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage, sundayTitle } from '.
 import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
+import { noticeHash } from '../worker/change.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
 import {
   isAndroidMobileBrowserDevice,
@@ -614,6 +615,7 @@ test('GET /api/sunday-event: KV AI 요약이 있으면 summary 필드(최상위+
     [aiSummaryCacheKey(1421)]: {
       noticeId: 1421,
       imageUrl: notice.imageUrl,
+      contentsHash: await noticeHash(notice),
       summary: '코인 100개를 받을 수 있어요.',
       highlights: ['코인 100개'],
       model: 'test-model',
@@ -797,6 +799,7 @@ test('POST /api/push/test mode=sunday: 캐시 공지+AI 요약으로 실제 페�
     [aiSummaryCacheKey(1421)]: {
       noticeId: 1421,
       imageUrl: notice.imageUrl,
+      contentsHash: await noticeHash(notice),
       summary: '코인 100개를 받을 수 있어요.',
       highlights: ['코인 100개'],
       model: 'test-model',

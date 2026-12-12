@@ -5,6 +5,7 @@ import { SITE_ORIGIN } from './seo.ts';
 
 export const PUSH_SUB_PREFIX = 'push:sub:';
 export const KV_LAST_NOTIFIED_KEY = 'sunday:push:last-notified:v1';
+export const KV_LAST_UPDATED_NOTIFIED_PREFIX = 'sunday:push:last-updated-notified:v1:';
 export const PUSH_SUB_TTL_SECONDS = 60 * 60 * 24 * 365;
 export const BATCH_SIZE = 20;
 export const PUSH_FETCH_TIMEOUT_MS = 10_000;
@@ -254,7 +255,8 @@ export async function notifySubscribersIfNewImage(
   now: Date = new Date(),
   fetchImpl: typeof fetch = fetch,
   fetchTimeoutMs: number = PUSH_FETCH_TIMEOUT_MS,
-  summaryText?: string | null
+  summaryText?: string | null,
+  updateKey?: string
 ): Promise<PushDispatchResult> {
   if (!notice || !notice.imageUrl) {
     return { action: 'skipped_no_image', sent: 0, failed: 0, removed: 0 };
@@ -265,7 +267,15 @@ export async function notifySubscribersIfNewImage(
     return { action: 'skipped_unconfigured', sent: 0, failed: 0, removed: 0 };
   }
 
-  if (await isAlreadyNotified(kv, notice)) {
+  if (updateKey) {
+    const existingUpdate = await kv.get<{ changeHash: string }>(
+      `${KV_LAST_UPDATED_NOTIFIED_PREFIX}${notice.noticeId}:${updateKey}`,
+      'json'
+    );
+    if (existingUpdate?.changeHash === updateKey) {
+      return { action: 'skipped_already_notified', sent: 0, failed: 0, removed: 0 };
+    }
+  } else if (await isAlreadyNotified(kv, notice)) {
     return { action: 'skipped_already_notified', sent: 0, failed: 0, removed: 0 };
   }
 
@@ -312,6 +322,13 @@ export async function notifySubscribersIfNewImage(
     await kv.put(KV_LAST_NOTIFIED_KEY, JSON.stringify(state), {
       expirationTtl: PUSH_SUB_TTL_SECONDS,
     });
+    if (updateKey) {
+      await kv.put(
+        `${KV_LAST_UPDATED_NOTIFIED_PREFIX}${notice.noticeId}:${updateKey}`,
+        JSON.stringify({ noticeId: notice.noticeId, changeHash: updateKey, notifiedAt: now.toISOString() }),
+        { expirationTtl: PUSH_SUB_TTL_SECONDS }
+      );
+    }
   }
 
   console.log(

@@ -1,5 +1,6 @@
 import type { SundayEventNotice } from './nexon.ts';
 import { refreshSundayEventNotice } from './nexon.ts';
+import { saveNoticeChange } from './change.ts';
 
 export const ARCHIVE_PREFIX = 'sunday:archive:v1:';
 const ARCHIVE_REFRESH_RUN_KEY = 'sunday:archive-refresh-state:v1';
@@ -132,6 +133,24 @@ export async function refreshDueArchivedNotices(
 
       try {
         const notice = await refreshSundayEventNotice(record.notice, apiKey, fetchImpl);
+        try {
+          const change = await saveNoticeChange(kv, record.notice, notice, now);
+          if (change) {
+            console.log(JSON.stringify({
+              message: 'archived_notice_change_detected',
+              noticeId: change.noticeId,
+              changedFields: change.changedFields,
+              previousHash: change.previousHash,
+              currentHash: change.currentHash,
+            }));
+          }
+        } catch (error) {
+          console.error(JSON.stringify({
+            message: 'archive_change_history_failed',
+            noticeId: record.notice.noticeId,
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        }
         const updated: ArchivedSundayEvent = {
           ...record,
           notice,
