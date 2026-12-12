@@ -11,20 +11,20 @@ Cloudflare Workers (서버 렌더링 + API + KV + Web Push) 위에서 동작하�
 
 ### 홈 (이번 주 썬데이)
 
-<img src="docs/screenshots/home.png" alt="홈 화면 - 진행 중인 이번 주 썬데이 메이플 공지 (전체 페이지 캡처, 원본 1893×2129px를 너비 720px로 약 38% 축소 표시)" width="720">
+<img src="docs/screenshots/home-full.png" alt="홈 화면 - 진행 중인 이번 주 썬데이 메이플 공지 (전체 페이지 캡처, 원본 1893×2129px를 너비 720px로 약 38% 축소 표시)" width="720">
 
 - 진행 중인 공지의 본문 이미지·기간이 그대로 렌더링되고, 상단에서 공식 공지 링크와 공유를 제공합니다.
 - 푸시 알림 토글(종 아이콘)과 테마 토글(해 아이콘)이 헤더에 있습니다.
 
 ### 지난 썬데이 아카이브 목록 (`/events`)
 
-<img src="docs/screenshots/events.png" alt="지난 썬데이 아카이브 목록 (전체 페이지 캡처, 원본 1893×1611px를 너비 720px로 약 38% 축소 표시)" width="720">
+<img src="docs/screenshots/events-full.png" alt="지난 썬데이 아카이브 목록 (전체 페이지 캡처, 원본 1893×1611px를 너비 720px로 약 38% 축소 표시)" width="720">
 
 - 종료된 공지만 최신 순으로 표시됩니다. 진행 중인 공지(1425)는 목록에서 제외됩니다.
 
 ### 이벤트 상세 (`/events/1425`)
 
-<img src="docs/screenshots/event-1425.png" alt="이벤트 상세 화면 - 12월 13일 썬데이 메이플 (전체 페이지 캡처, 원본 1893×2229px를 너비 720px로 약 38% 축소 표시)" width="720">
+<img src="docs/screenshots/event-1425-full.png" alt="이벤트 상세 화면 - 12월 13일 썬데이 메이플 (전체 페이지 캡처, 원본 1893×2229px를 너비 720px로 약 38% 축소 표시)" width="720">
 
 - 개별 공지 페이지도 서버 렌더링되며, 공유 시 OG 미리보기에도 같은 제목/요약이 적용됩니다.
 
