@@ -13,8 +13,10 @@ import type { VapidConfig } from './push.ts';
 import type { GeminiConfig } from './gemini.ts';
 import {
   attachAiSummary,
+  isCachedSundayEventStale,
   readCachedAiSummary,
   readCachedSundayEvent,
+  runPeriodicRefresh,
   runScheduledSync,
   syncSundayEventToKv,
   toApiResponse,
@@ -165,6 +167,32 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     }
     const now = new Date();
     const cached = await readCachedSundayEvent(env.SUNDAY_KV);
+    if (cached && isCachedSundayEventStale(cached, now)) {
+      // 캐시가 오래됐으면 넥슨에서 수정본을 다시 가져와 반영한다.
+      // 실패하면 아래에서 기존 캐시를 그대로 서빙한다 (상세 실패 시 캐시를 덮어쓰지 않음).
+      const revalidateKey = env.NEXON_API_KEY?.trim();
+      if (revalidateKey) {
+        try {
+          const body = await syncSundayEventToKv(env.SUNDAY_KV, revalidateKey, now, fetch, {
+            vapid: getVapidConfig(env),
+            gemini: getGeminiConfig(env),
+            throwOnDetailError: true,
+          });
+          return Response.json(body, {
+            status: 200,
+            headers: {
+              'Cache-Control': 'no-cache',
+              'CDN-Cache-Control': 'public, max-age=60',
+            },
+          });
+        } catch (err) {
+          console.error(JSON.stringify({
+            message: 'notice_revalidate_failed_serving_cache',
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      }
+    }
     if (cached) {
       if (cached.notice) {
         const archiveKey = `${cached.notice.noticeId}:${cached.fetchedAt}`;
@@ -538,14 +566,17 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         return;
       }
       const scheduledAt = new Date(controller.scheduledTime);
+      const syncOptions = {
+        vapid: getVapidConfig(env),
+        gemini: getGeminiConfig(env),
+      };
       ctx.waitUntil(
-        Promise.all([
-          runScheduledSync(env.SUNDAY_KV, apiKey, scheduledAt, fetch, {
-            vapid: getVapidConfig(env),
-            gemini: getGeminiConfig(env),
-          }),
-          refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, scheduledAt, fetch),
-        ])
+        (async () => {
+          // 순차 실행: 당일 1회 동기화를 먼저 끝낸 뒤 주기적 갱신이 신선도를 보고 건너뛰게 한다.
+          await runScheduledSync(env.SUNDAY_KV, apiKey, scheduledAt, fetch, syncOptions);
+          await runPeriodicRefresh(env.SUNDAY_KV, apiKey, scheduledAt, fetch, syncOptions);
+          await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, scheduledAt, fetch);
+        })()
       );
     },
   };

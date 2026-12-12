@@ -19,9 +19,16 @@ import {
   validatePushSubscription,
 } from '../worker/push.ts';
 import type { PushKvStore, VapidConfig } from '../worker/push.ts';
-import { KV_CACHE_KEY, isKstFriday, runScheduledSync, toApiResponse } from '../worker/sync.ts';
+import { KV_CACHE_KEY, isKstFriday, runPeriodicRefresh, runScheduledSync, toApiResponse } from '../worker/sync.ts';
 import type { CachedSundayEvent } from '../worker/sync.ts';
-import { noticeChanges, noticeHash, saveNoticeChange, NOTICE_CHANGE_PREFIX } from '../worker/change.ts';
+import {
+  findPendingNoticeChange,
+  markNoticeChangeDispatched,
+  noticeChanges,
+  noticeHash,
+  saveNoticeChange,
+  NOTICE_CHANGE_PREFIX,
+} from '../worker/change.ts';
 
 const now = new Date('2026-05-25T01:00:00+09:00');
 const day = 24 * 60 * 60 * 1000;
@@ -134,6 +141,82 @@ test('공지 변경 감지: 제목·본문·이미지 필드를 각각 판별하
 
   const keys = await kv.list({ prefix: NOTICE_CHANGE_PREFIX });
   assert.equal(keys.keys.length, 1);
+});
+
+test('공지 변경 이력: pending 조회와 발송 완료 표시', async () => {
+  const previous: SundayEventNotice = {
+    noticeId: 901,
+    title: '이전 제목',
+    url: 'https://example.com/901',
+    imageUrl: 'https://cdn.example.com/old.png',
+    startAt: '2026-05-24 10:00',
+    endAt: '2026-05-24 23:59',
+    dateEventEnd: '2026-05-24T23:59:00+09:00',
+    contentsHtml: '<p>이전 내용</p>',
+  };
+  const current = { ...previous, contentsHtml: '<p>수정 내용</p>' };
+  const kv = createMockKv();
+  const change = await saveNoticeChange(kv, previous, current, now);
+  assert.ok(change);
+
+  const pending = await findPendingNoticeChange(kv, 901, change.currentHash);
+  assert.equal(pending?.currentHash, change.currentHash);
+
+  await markNoticeChangeDispatched(kv, pending!);
+  assert.equal(await findPendingNoticeChange(kv, 901, change.currentHash), null);
+});
+
+test('runPeriodicRefresh: 오래된 캐시는 수정본으로 갱신하고 수정 푸시를 1회 발송, 신선하면 건너뜀', async () => {
+  const previousNotice: SundayEventNotice = {
+    noticeId: 2,
+    title: notices[1].title,
+    url: 'https://example.com/2',
+    imageUrl: 'https://cdn.example.com/old.png',
+    startAt: '2026-05-24 01:00',
+    endAt: '2026-05-26 01:00',
+    dateEventEnd: iso(day),
+    contentsHtml: '<p>이전 본문</p><img src="https://cdn.example.com/old.png">',
+  };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: new Date(now.getTime() - 3600_000).toISOString(), notice: previousNotice },
+  });
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  let nexonCalls = 0;
+  let pushCalls = 0;
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      nexonCalls++;
+      if (url.includes('/detail')) {
+        return Response.json({
+          contents: '<p>수정된 본문</p><img src="https://cdn.example.com/modified.png">',
+        });
+      }
+      return Response.json({ event_notice: [notices[1]] });
+    }
+    pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+
+  const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid });
+  assert.deepEqual(r1, { action: 'refreshed' });
+  const cached = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
+  assert.ok(cached?.notice?.contentsHtml.includes('수정된 본문'));
+  assert.equal(cached?.notice?.imageUrl, 'https://cdn.example.com/modified.png');
+  assert.equal(pushCalls, 1);
+
+  const changes = await kv.list({ prefix: `${NOTICE_CHANGE_PREFIX}2:` });
+  assert.equal(changes.keys.length, 1);
+  const record = await kv.get<{ pushDispatched: boolean }>(changes.keys[0].name, 'json');
+  assert.equal(record?.pushDispatched, true);
+
+  const callsAfterRefresh = nexonCalls;
+  const r2 = await runPeriodicRefresh(kv, 'k', new Date(now.getTime() + 60_000), mockFetch, { vapid });
+  assert.deepEqual(r2, { action: 'skipped_fresh' });
+  assert.equal(nexonCalls, callsAfterRefresh);
+  assert.equal(pushCalls, 1);
 });
 
 test('KST 날짜/시간 포맷', () => {

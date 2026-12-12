@@ -9,7 +9,13 @@ import { isAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
 import { GEMINI_DEFAULT_MODEL, summarizeSundayNotice } from './gemini.ts';
 import type { GeminiConfig } from './gemini.ts';
-import { noticeHash, saveNoticeChange } from './change.ts';
+import {
+  findPendingNoticeChange,
+  markNoticeChangeDispatched,
+  noticeHash,
+  saveNoticeChange,
+} from './change.ts';
+import type { NoticeChangeRecord } from './change.ts';
 
 export const KV_CACHE_KEY = 'sunday:event:v1';
 export const KV_SYNC_STATE_KEY = 'sunday:sync-state:v1';
@@ -17,6 +23,8 @@ export const AI_SUMMARY_PREFIX = 'sunday:ai-summary:v1:';
 export const AI_SUMMARY_TTL_SECONDS = 60 * 60 * 24 * 30;
 export const KV_TTL_SECONDS = 60 * 60 * 24 * 14;
 export const MAX_ATTEMPTS_PER_DAY = 4; // 평일(토~목) 10:00 KST 1회 + 1분 간격 3회 재시도
+// 캐시 fetchedAt이 이 시간보다 오래되면 넥슨 원본을 다시 조회해 수정본을 반영한다.
+export const NOTICE_REVALIDATE_MS = 15 * 60 * 1000;
 
 export interface CachedAiSummary {
   noticeId: number;
@@ -232,6 +240,15 @@ export async function readCachedSundayEvent(kv: KvStore): Promise<CachedSundayEv
   }
 }
 
+export function isCachedSundayEventStale(
+  cached: CachedSundayEvent,
+  now: Date,
+  thresholdMs: number = NOTICE_REVALIDATE_MS
+): boolean {
+  const fetchedMs = Date.parse(cached.fetchedAt);
+  return !Number.isFinite(fetchedMs) || now.getTime() - fetchedMs >= thresholdMs;
+}
+
 export async function readSyncState(kv: KvStore): Promise<SyncState | null> {
   try {
     const state = await kv.get<SyncState>(KV_SYNC_STATE_KEY, 'json');
@@ -308,14 +325,12 @@ export async function syncSundayEventToKv(
     options?.throwOnDetailError ?? false
   );
   const previousCache = await readCachedSundayEvent(kv);
-  let detectedChangeHash: string | null = null;
-  let detectedChangeFields: string[] = [];
+  let detectedChange: NoticeChangeRecord | null = null;
   if (previousCache?.notice && result.notice) {
     try {
       const change = await saveNoticeChange(kv, previousCache.notice, result.notice, now);
       if (change) {
-        detectedChangeHash = change.currentHash;
-        detectedChangeFields = change.changedFields;
+        detectedChange = change;
         console.log(JSON.stringify({
           message: 'notice_change_detected',
           noticeId: change.noticeId,
@@ -323,6 +338,11 @@ export async function syncSundayEventToKv(
           previousHash: change.previousHash,
           currentHash: change.currentHash,
         }));
+      } else if (previousCache.notice.noticeId === result.notice.noticeId) {
+        // 이번 조회에서는 변경이 없지만, 이전 시도에서 본문 수정을 감지하고도
+        // 푸시가 보류된 이력이 있으면 그 변경 해시를 그대로 재사용해 수정 푸시를 재시도한다.
+        const pending = await findPendingNoticeChange(kv, result.notice.noticeId, await noticeHash(result.notice));
+        if (pending) detectedChange = pending;
       }
     } catch (err) {
       console.error(JSON.stringify({
@@ -384,7 +404,10 @@ export async function syncSundayEventToKv(
         }
       } else {
         try {
-          await notifySubscribersIfNewImage(
+          const updateKey = detectedChange?.changedFields.includes('contentsHtml')
+            ? detectedChange.currentHash
+            : undefined;
+          const dispatch = await notifySubscribersIfNewImage(
             pushTarget,
             options.vapid,
             result.notice,
@@ -392,8 +415,22 @@ export async function syncSundayEventToKv(
             fetchImpl,
             undefined,
             resolution.summaryText,
-            detectedChangeFields.includes('contentsHtml') ? detectedChangeHash ?? undefined : undefined
+            updateKey
           );
+          const dispatched =
+            dispatch.action === 'skipped_already_notified' ||
+            (dispatch.action === 'dispatched' && (dispatch.sent > 0 || dispatch.removed > 0));
+          if (updateKey && detectedChange && dispatched) {
+            try {
+              await markNoticeChangeDispatched(pushTarget, detectedChange);
+            } catch (err) {
+              console.error(JSON.stringify({
+                message: 'notice_change_mark_dispatched_failed',
+                noticeId: detectedChange.noticeId,
+                error: err instanceof Error ? err.message : String(err),
+              }));
+            }
+          }
         } catch (err) {
           console.error(
             JSON.stringify({
@@ -420,6 +457,44 @@ export async function syncSundayEventToKv(
     summary: summaryText,
     notice: summaryText && result.notice ? { ...result.notice, summary: summaryText } : result.notice,
   };
+}
+
+export type PeriodicRefreshResult =
+  | { action: 'refreshed' }
+  | { action: 'skipped_fresh' }
+  | { action: 'failed' };
+
+/**
+ * 당일 동기화 성공 여부와 무관하게, 캐시가 NOTICE_REVALIDATE_MS보다 오래됐으면
+ * 넥슨 원본을 다시 조회해 수정본을 반영한다. 상세 조회 실패 시에는 던지지 않고
+ * 기존 캐시를 그대로 유지한다 (sync 내부 throwOnDetailError 경로가 저장을 중단함).
+ */
+export async function runPeriodicRefresh(
+  kv: KvStore,
+  apiKey: string,
+  now: Date = new Date(),
+  fetchImpl: typeof fetch = fetch,
+  options?: Omit<SyncOptions, 'throwOnDetailError'>
+): Promise<PeriodicRefreshResult> {
+  const cached = await readCachedSundayEvent(kv);
+  if (cached && !isCachedSundayEventStale(cached, now)) {
+    return { action: 'skipped_fresh' };
+  }
+  try {
+    await syncSundayEventToKv(kv, apiKey, now, fetchImpl, {
+      ...options,
+      throwOnDetailError: true,
+    });
+    console.log(JSON.stringify({ message: 'periodic_notice_refresh_succeeded', at: now.toISOString() }));
+    return { action: 'refreshed' };
+  } catch (err) {
+    console.error(JSON.stringify({
+      message: 'periodic_notice_refresh_failed',
+      at: now.toISOString(),
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    return { action: 'failed' };
+  }
 }
 
 export async function runScheduledSync(

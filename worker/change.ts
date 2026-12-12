@@ -13,6 +13,7 @@ export type NoticeChangeField =
   | 'url';
 
 export interface NoticeChangeRecord {
+  key: string;
   noticeId: number;
   changedFields: NoticeChangeField[];
   previousHash: string;
@@ -86,6 +87,7 @@ export async function saveNoticeChange(
   const currentHash = await noticeHash(current);
   const key = `${NOTICE_CHANGE_PREFIX}${current.noticeId}:${detectedAt.getTime()}:${currentHash}`;
   const record: NoticeChangeRecord = {
+    key,
     noticeId: current.noticeId,
     changedFields,
     previousHash,
@@ -98,4 +100,45 @@ export async function saveNoticeChange(
 
   await kv.put(key, JSON.stringify(record), { expirationTtl: NOTICE_CHANGE_TTL_SECONDS });
   return record;
+}
+
+function changeKeyForRecord(record: NoticeChangeRecord): string {
+  if (record.key) return record.key;
+  return `${NOTICE_CHANGE_PREFIX}${record.noticeId}:${Date.parse(record.detectedAt)}:${record.currentHash}`;
+}
+
+// 본문 수정이 감지됐지만 아직 수정 푸시가 완료되지 않은 이력을 찾는다.
+// (요약 생성 실패 등으로 캐시는 갱신됐는데 푸시가 보류된 경우 다음 동기화에서 재시도하기 위함)
+export async function findPendingNoticeChange(
+  kv: ChangeHistoryKv,
+  noticeId: number,
+  currentHash: string
+): Promise<NoticeChangeRecord | null> {
+  const prefix = `${NOTICE_CHANGE_PREFIX}${noticeId}:`;
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix, cursor });
+    for (const entry of page.keys) {
+      const record = await kv.get<NoticeChangeRecord>(entry.name, 'json');
+      if (!record) continue;
+      if (
+        record.currentHash === currentHash &&
+        !record.pushDispatched &&
+        record.changedFields.includes('contentsHtml')
+      ) {
+        return { ...record, key: record.key ?? entry.name };
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return null;
+}
+
+export async function markNoticeChangeDispatched(
+  kv: ChangeHistoryKv,
+  record: NoticeChangeRecord
+): Promise<void> {
+  await kv.put(changeKeyForRecord(record), JSON.stringify({ ...record, pushDispatched: true }), {
+    expirationTtl: NOTICE_CHANGE_TTL_SECONDS,
+  });
 }
