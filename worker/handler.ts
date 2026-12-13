@@ -443,7 +443,7 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     );
   }
 
-  // GitHub Actions schedule(.github/workflows/sync.yml)이 15분마다 호출하는 내부 동기화 트리거.
+  // GitHub Actions schedule(.github/workflows/scheduled-sync.yml)이 15분마다 호출하는 내부 동기화 트리거.
   // Workers Cron은 사용하지 않는다 (AGENTS.md 참고). SYNC_SECRET 미설정 시 fail-closed 403.
   async function handleInternalSync(request: Request, env: WorkerEnv): Promise<Response> {
     const secret = env.SYNC_SECRET?.trim();

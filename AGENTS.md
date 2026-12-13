@@ -4,14 +4,14 @@
 
 ## 스케줄링 (중요)
 
-- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/sync.yml`이 15분마다(`*/15 * * * *`) Worker의 `POST /internal/sync`를 호출한다.
+- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/scheduled-sync.yml`이 15분마다(`7,22,37,52 * * * *` UTC, 비정각) Worker의 `POST /internal/sync`를 호출한다.
 - **Cloudflare Workers Cron은 사용하지 않는다.**
   - `wrangler.jsonc`에 `triggers.crons`를 넣지 않는다.
   - Worker에 `scheduled` 핸들러를 만들지 않는다.
   - 기존에 Workers 크론으로 구현돼 있던 작업(일일 동기화, 주기 갱신, 아카이브 갱신)은 전부 위 엔드포인트 경유로 처리한다.
 - GitHub Actions의 역할은 두 가지뿐이다.
   - `deploy.yml`: main 푸시 시 검증 + Cloudflare 배포 + Worker 시크릿 동기화
-  - `sync.yml`: 스케줄로 `/internal/sync` 호출
+  - `scheduled-sync.yml`: 스케줄로 `/internal/sync` 호출
 - 새 주기 작업이 필요하면 Workers 크론이 아니라 `/internal/sync` 패턴(인증 엔드포인트 + GH schedule)을 따른다.
 - GitHub Actions cron은 best-effort라 지연/누락이 있을 수 있다. 그래서 요청 시점 stale 재검증(`handleSundayEvent`, 15분 경과 시 원본 재조회)은 크론이 아니라 온디맨드 경로로 유지한다.
 

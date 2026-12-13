@@ -1120,7 +1120,7 @@ test('페이지 경로에 POST: 405', async () => {
 });
 
 test('sync 워크플로: schedule cron이 비정각에 존재하고 내부 동기화 호출 계약을 유지', async () => {
-  const yaml = await readFile(new URL('../.github/workflows/sync.yml', import.meta.url), 'utf-8');
+  const yaml = await readFile(new URL('../.github/workflows/scheduled-sync.yml', import.meta.url), 'utf-8');
   const cron = /cron:\s*'([^']+)'/.exec(yaml)?.[1];
   assert.ok(cron, 'schedule cron이 따옴표 포함 한 줄로 존재해야 함');
   const [minute] = cron!.split(' ');
