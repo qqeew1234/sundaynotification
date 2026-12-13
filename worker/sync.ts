@@ -39,6 +39,9 @@ export interface CachedAiSummary {
 export interface CachedSundayEvent {
   notice: SundayEventNotice | null;
   fetchedAt: string;
+  // Gemini 요약이 아직 확보되지 못한 본문이라는 표시. 본문 신선도와 분리해
+  // 주기 갱신이 신선한 캐시에서도 요약 확보를 재시도하게 한다.
+  summaryPendingSince?: string;
 }
 
 export interface SyncState {
@@ -311,7 +314,30 @@ export function toApiResponse(
   };
 }
 
-export async function syncSundayEventToKv(
+// 동시 sync 호출(스케줄/온디맨드 재검증 경합)을 하나의 실행으로 합친다.
+// 서로 다른 isolate 사이의 경합은 KV 일관성 한계로 강한 보장이 안 되므로,
+// 푸시 멱등성 키가 최종 방어선 역할을 한다.
+let inFlightSync: Promise<SundayEventApiResponse> | null = null;
+
+export function syncSundayEventToKv(
+  kv: KvStore,
+  apiKey: string,
+  now: Date = new Date(),
+  fetchImpl: typeof fetch = fetch,
+  options?: SyncOptions
+): Promise<SundayEventApiResponse> {
+  if (inFlightSync) return inFlightSync;
+  inFlightSync = (async () => {
+    try {
+      return await syncSundayEventToKvInternal(kv, apiKey, now, fetchImpl, options);
+    } finally {
+      inFlightSync = null;
+    }
+  })();
+  return inFlightSync;
+}
+
+async function syncSundayEventToKvInternal(
   kv: KvStore,
   apiKey: string,
   now: Date = new Date(),
@@ -353,9 +379,20 @@ export async function syncSundayEventToKv(
     }
   }
 
+  // 넥슨 업데이트를 받아온 시점에 AI 요약을 생성·캐시한다 (푸시/공유 미리보기 공용).
+  // 본문 캐시 기록보다 먼저 확보해 요약 보류 여부를 같은 페이로드에 실을 수 있게 한다.
+  const geminiConfigured = Boolean(result.notice && options?.gemini?.apiKey?.trim());
+  const ensuredSummary =
+    result.notice && options?.gemini?.apiKey?.trim()
+      ? await ensureAiSummary(kv, result.notice, options.gemini, fetchImpl, now)
+      : undefined;
+
   const payload: CachedSundayEvent = {
     notice: result.notice,
     fetchedAt: result.fetchedAt,
+    ...(geminiConfigured && !ensuredSummary
+      ? { summaryPendingSince: previousCache?.summaryPendingSince ?? now.toISOString() }
+      : {}),
   };
   await kv.put(KV_CACHE_KEY, JSON.stringify(payload), {
     expirationTtl: KV_TTL_SECONDS,
@@ -363,12 +400,6 @@ export async function syncSundayEventToKv(
   if (result.notice) {
     await saveArchivedNotice(kv, result.notice, now);
   }
-
-  // 넥슨 업데이트를 받아온 시점에 AI 요약을 생성·캐시한다 (푸시/공유 미리보기 공용).
-  const ensuredSummary =
-    result.notice && options?.gemini?.apiKey?.trim()
-      ? await ensureAiSummary(kv, result.notice, options.gemini, fetchImpl, now)
-      : undefined;
 
   if (result.notice?.imageUrl && options?.vapid) {
     const pushTarget = options.pushKv ?? (isPushKvStore(kv) ? kv : null);
@@ -466,7 +497,8 @@ export type PeriodicRefreshResult =
 
 /**
  * 당일 동기화 성공 여부와 무관하게, 캐시가 NOTICE_REVALIDATE_MS보다 오래됐으면
- * 넥슨 원본을 다시 조회해 수정본을 반영한다. 상세 조회 실패 시에는 던지지 않고
+ * 넥슨 원본을 다시 조회해 수정본을 반영한다. 본문이 신선해도 AI 요약이 보류 중이면
+ * 요약 확보와 보류 푸시를 재시도한다. 상세 조회 실패 시에는 던지지 않고
  * 기존 캐시를 그대로 유지한다 (sync 내부 throwOnDetailError 경로가 저장을 중단함).
  */
 export async function runPeriodicRefresh(
@@ -477,7 +509,10 @@ export async function runPeriodicRefresh(
   options?: Omit<SyncOptions, 'throwOnDetailError'>
 ): Promise<PeriodicRefreshResult> {
   const cached = await readCachedSundayEvent(kv);
-  if (cached && !isCachedSundayEventStale(cached, now)) {
+  const summaryPending = Boolean(
+    cached?.summaryPendingSince && options?.gemini?.apiKey?.trim()
+  );
+  if (cached && !isCachedSundayEventStale(cached, now) && !summaryPending) {
     return { action: 'skipped_fresh' };
   }
   try {

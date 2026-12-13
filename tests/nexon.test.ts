@@ -22,7 +22,7 @@ import {
   validatePushSubscription,
 } from '../worker/push.ts';
 import type { PushKvStore, VapidConfig } from '../worker/push.ts';
-import { KV_CACHE_KEY, isKstFriday, runPeriodicRefresh, runScheduledSync, toApiResponse } from '../worker/sync.ts';
+import { KV_CACHE_KEY, isKstFriday, readCachedAiSummary, runPeriodicRefresh, runScheduledSync, toApiResponse } from '../worker/sync.ts';
 import type { CachedSundayEvent } from '../worker/sync.ts';
 import {
   findPendingNoticeChange,
@@ -762,4 +762,90 @@ test('fetchSundayEvent: 웹 본문이 의미 없는 짧은 추출이면 API 본�
   const result = await fetchSundayEvent('k', now, mock);
   assert.equal(result.notice?.imageUrl, 'https://cdn.example.com/detail.png');
   assert.ok(result.notice?.contentsHtml.includes('정상적인 길이의 API 본문'));
+});
+
+test('runPeriodicRefresh: Gemini 실패 시 summaryPending으로 남기고 본문이 신선해도 복구·푸시 1회', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  let geminiPhase: 'fail' | 'ok' = 'fail';
+  let geminiCalls = 0;
+  let pushCalls = 0;
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      geminiCalls++;
+      if (geminiPhase === 'fail') return new Response('overloaded', { status: 503 });
+      return Response.json({
+        output_text: JSON.stringify({ summary: '복구된 요약 문장', highlights: ['혜택 항목'] }),
+      });
+    }
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) {
+        return Response.json({
+          contents: '<p>본문 내용입니다</p><img src="https://cdn.example.com/sunday.png">',
+        });
+      }
+      return Response.json({ event_notice: [notices[1]] });
+    }
+    pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+  const gemini = { apiKey: 'gk' };
+
+  const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
+  assert.deepEqual(r1, { action: 'failed' });
+  assert.equal(pushCalls, 0);
+  const pendingCache = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
+  assert.equal(pendingCache?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
+  assert.equal(pendingCache?.summaryPendingSince, now.toISOString());
+
+  geminiPhase = 'ok';
+  const r2 = await runPeriodicRefresh(kv, 'k', new Date(now.getTime() + 60_000), mockFetch, { vapid, gemini });
+  assert.deepEqual(r2, { action: 'refreshed' });
+  assert.equal(pushCalls, 1);
+  const recoveredCache = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
+  assert.equal(recoveredCache?.summaryPendingSince, undefined);
+  const summary = recoveredCache?.notice
+    ? await readCachedAiSummary(kv, recoveredCache.notice)
+    : null;
+  assert.equal(summary?.summary, '복구된 요약 문장');
+
+  const geminiCallsAfterRecovery = geminiCalls;
+  const r3 = await runPeriodicRefresh(kv, 'k', new Date(now.getTime() + 120_000), mockFetch, { vapid, gemini });
+  assert.deepEqual(r3, { action: 'skipped_fresh' });
+  assert.equal(geminiCalls, geminiCallsAfterRecovery);
+  assert.equal(pushCalls, 1);
+});
+
+test('runPeriodicRefresh: 동시 호출은 singleflight로 합쳐져 Nexon 조회·푸시가 1회만 실행', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  let listCalls = 0;
+  let pushCalls = 0;
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) {
+        return Response.json({ contents: '<img src="https://cdn.example.com/sunday.png">' });
+      }
+      listCalls++;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return Response.json({ event_notice: [notices[1]] });
+    }
+    pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+
+  const [r1, r2] = await Promise.all([
+    runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid }),
+    runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid }),
+  ]);
+  assert.deepEqual(r1, { action: 'refreshed' });
+  assert.deepEqual(r2, { action: 'refreshed' });
+  assert.equal(listCalls, 1);
+  assert.equal(pushCalls, 1);
 });
