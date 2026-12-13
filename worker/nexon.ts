@@ -173,6 +173,149 @@ export function sanitizeNoticeHtml(html: string): string {
   });
 }
 
+const WEB_NOTICE_HOST = 'maplestory.nexon.com';
+
+function normalizeNoticeHtmlForCompare(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function extractDivInnerHtml(html: string, className: string): string | null {
+  const openRe = new RegExp(
+    `<div\\b[^>]*\\bclass\\s*=\\s*(?:"[^"]*\\b${className}\\b[^"]*"|'[^']*\\b${className}\\b[^']*')[^>]*>`,
+    'i'
+  );
+  const open = openRe.exec(html);
+  if (!open) return null;
+  const innerStart = open.index + open[0].length;
+  const tagRe = /<div\b[^>]*>|<\/div\s*>/gi;
+  tagRe.lastIndex = innerStart;
+  let depth = 1;
+  let tag: RegExpExecArray | null;
+  while ((tag = tagRe.exec(html)) !== null) {
+    if (tag[0].startsWith('</')) {
+      depth -= 1;
+      if (depth === 0) return html.slice(innerStart, tag.index);
+    } else if (!tag[0].endsWith('/>')) {
+      depth += 1;
+    }
+  }
+  return null;
+}
+
+export function extractWebNoticeContents(html: string): string | null {
+  const contents = extractDivInnerHtml(html, 'new_board_con') ?? extractDivInnerHtml(html, 'qs_text');
+  return contents?.trim() ? contents : null;
+}
+
+export function extractWebNoticeTitle(html: string): string | null {
+  const block =
+    /<p\b[^>]*\bclass\s*=\s*(?:"[^"]*\bqs_title\b[^"]*"|'[^']*\bqs_title\b[^']*')[^>]*>([\s\S]*?)<\/p>/i.exec(
+      html
+    );
+  const raw = block?.[1];
+  if (!raw) return null;
+  const text = raw
+    .replace(/<em\b[^>]*>[\s\S]*?<\/em\s*>/gi, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text || null;
+}
+
+interface WebNoticeContent {
+  contentsHtml: string;
+  title: string | null;
+}
+
+// 넥슨 웹페이지 본문 조회. 웹에서 수정한 공지는 Open API 상세에 한동안(또는 전혀)
+// 반영되지 않을 수 있어, API 본문과 웹 본문이 다르면 웹을 우선하기 위한 폴백이다.
+async function fetchWebNoticeContent(
+  fetchImpl: typeof fetch,
+  rawUrl: string
+): Promise<WebNoticeContent | null> {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== WEB_NOTICE_HOST) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(url.toString(), {
+      signal: controller.signal,
+      headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0' },
+    });
+    if (!res.ok) {
+      console.error(
+        JSON.stringify({
+          message: 'nexon_web_notice_fetch_failed',
+          url: url.toString(),
+          status: res.status,
+        })
+      );
+      return null;
+    }
+    const html = await res.text();
+    const contentsHtml = extractWebNoticeContents(html);
+    if (!contentsHtml) return null;
+    return { contentsHtml, title: extractWebNoticeTitle(html) };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'nexon_web_notice_fetch_failed',
+        url: url.toString(),
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveWebNoticePreference(
+  fetchImpl: typeof fetch,
+  noticeId: number,
+  webUrl: string,
+  apiContentsRaw: string | null
+): Promise<{ contentsHtml: string; webTitle: string | null }> {
+  const apiSanitized = apiContentsRaw ? sanitizeNoticeHtml(apiContentsRaw) : '';
+  const web = await fetchWebNoticeContent(fetchImpl, webUrl);
+  if (!web) return { contentsHtml: apiSanitized || DETAIL_FALLBACK, webTitle: null };
+
+  const webSanitized = sanitizeNoticeHtml(web.contentsHtml);
+  if (!webSanitized.trim()) {
+    return { contentsHtml: apiSanitized || DETAIL_FALLBACK, webTitle: web.title };
+  }
+  if (
+    apiSanitized &&
+    normalizeNoticeHtmlForCompare(apiSanitized) === normalizeNoticeHtmlForCompare(webSanitized)
+  ) {
+    return { contentsHtml: apiSanitized, webTitle: web.title };
+  }
+  if (apiSanitized) {
+    console.log(
+      JSON.stringify({
+        message: 'nexon_web_notice_differs_from_api',
+        noticeId,
+        apiLength: apiSanitized.length,
+        webLength: webSanitized.length,
+      })
+    );
+  }
+  return { contentsHtml: webSanitized, webTitle: web.title };
+}
+
 async function getJson<T>(fetchImpl: typeof fetch, url: string, apiKey: string): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -201,14 +344,15 @@ export async function fetchSundayEvent(
 
   let notice: SundayEventNotice | null = null;
   if (latest) {
-    let contents = DETAIL_FALLBACK;
+    let apiContents: string | null = null;
+    let detailError: unknown = null;
     try {
       const detail = await getJson<EventDetailResponse>(
         fetchImpl,
         `${API_BASE}/notice-event/detail?notice_id=${latest.notice_id}`,
         apiKey
       );
-      if (detail.contents) contents = sanitizeNoticeHtml(detail.contents);
+      apiContents = detail.contents ?? null;
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -217,14 +361,24 @@ export async function fetchSundayEvent(
           error: err instanceof Error ? err.message : String(err),
         })
       );
-      if (throwOnDetailError) {
-        throw err;
-      }
+      detailError = err;
     }
+    // 웹 수정본이 API 상세보다 최신일 수 있어 웹 본문을 확인한다.
+    // 웹 조회에 성공하면 상세 실패를 복구하며, 실패하면 기존 API 폴백/throw 동작을 유지한다.
+    const resolved = await resolveWebNoticePreference(
+      fetchImpl,
+      latest.notice_id,
+      sanitizeUrl(latest.url),
+      apiContents
+    );
+    if (detailError && throwOnDetailError && resolved.contentsHtml === DETAIL_FALLBACK) {
+      throw detailError;
+    }
+    const contents = resolved.contentsHtml;
     const imageUrl = extractFirstImageUrl(contents) || sanitizeUrl(latest.thumbnail_url ?? '');
     notice = {
       noticeId: latest.notice_id,
-      title: latest.title,
+      title: resolved.webTitle?.trim() || latest.title,
       url: sanitizeUrl(latest.url),
       imageUrl,
       startAt: formatKstDateTime(latest.date_event_start),
@@ -248,15 +402,30 @@ export async function refreshSundayEventNotice(
   apiKey: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<SundayEventNotice> {
-  const detail = await getJson<EventDetailResponse>(
+  let detail: EventDetailResponse | null = null;
+  let detailError: unknown = null;
+  try {
+    detail = await getJson<EventDetailResponse>(
+      fetchImpl,
+      `${API_BASE}/notice-event/detail?notice_id=${notice.noticeId}`,
+      apiKey
+    );
+  } catch (err) {
+    detailError = err;
+  }
+  const resolved = await resolveWebNoticePreference(
     fetchImpl,
-    `${API_BASE}/notice-event/detail?notice_id=${notice.noticeId}`,
-    apiKey
+    notice.noticeId,
+    notice.url,
+    detail?.contents ?? null
   );
-  const contentsHtml = detail.contents ? sanitizeNoticeHtml(detail.contents) : DETAIL_FALLBACK;
+  if (detailError && resolved.contentsHtml === DETAIL_FALLBACK) {
+    throw detailError;
+  }
+  const contentsHtml = resolved.contentsHtml;
   return {
     ...notice,
-    title: detail.title?.trim() || notice.title,
+    title: resolved.webTitle?.trim() || detail?.title?.trim() || notice.title,
     contentsHtml,
     imageUrl: extractFirstImageUrl(contentsHtml) || notice.imageUrl,
   };

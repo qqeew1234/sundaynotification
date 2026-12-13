@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   extractFirstImageUrl,
+  extractWebNoticeContents,
+  extractWebNoticeTitle,
   fetchSundayEvent,
   filterSundayEvents,
   formatKstDateTime,
@@ -516,6 +518,10 @@ test('runScheduledSync: 금요일 공지 지연 시 대기 후 공지·이미지
       }
       return Response.json({ event_notice: [delayedNotice] });
     }
+    if (url.includes('maplestory.nexon.com')) {
+      // 웹 본문 확인 요청은 푸시 발송으로 세지 않는다 (본문 없음 → API 폴백).
+      return new Response('<html></html>', { status: 200 });
+    }
     pushCalls++;
     return new Response(null, { status: 201 });
   }) as typeof fetch;
@@ -545,4 +551,148 @@ test('runScheduledSync: 금요일 공지 지연 시 대기 후 공지·이미지
     { action: 'skipped_success', attempts: 3 }
   );
   assert.equal(pushCalls, 1);
+});
+
+function webNoticeHtml(title: string, contentsHtml: string): string {
+  return [
+    '<html><body>',
+    `<p class="qs_title"><img src="https://ssl.nexon.com/title.png" alt="" /><span><em class="modify_common withoutTooltip" data-modifytime="2026-12-12 19:00">수정</em> ${title}</span></p>`,
+    `<div class="qs_text"><div class="new_board_con">${contentsHtml}</div></div>`,
+    '<div>뒤에 오는 내용</div></body></html>',
+  ].join('');
+}
+
+test('extractWebNoticeContents/Title: 중첩 div 본문을 균형 있게 추출하고 수정 배지는 제목에서 제거', () => {
+  const html = webNoticeHtml(
+    '썬데이 메이플',
+    '<style>.b_srch{opacity:0}</style><div class="gen_container"><div><img src="https://lwi.nexon.com/new.png"></div><p>본문</p></div>'
+  );
+  const contents = extractWebNoticeContents(html);
+  assert.ok(contents?.includes('gen_container'));
+  assert.ok(contents?.includes('본문'));
+  assert.ok(!contents?.includes('뒤에 오는 내용'));
+  assert.equal(extractWebNoticeTitle(html), '썬데이 메이플');
+  assert.equal(extractWebNoticeContents('<html><body>없음</body></html>'), null);
+});
+
+test('fetchSundayEvent: API 상세는 구본이어도 웹 수정본이 있으면 웹 본문·이미지·제목을 우선', async () => {
+  const webNotice: EventNotice = {
+    title: '썬데이 메이플',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    thumbnail_url: 'https://cdn.example.com/thumb-1425.png',
+    notice_id: 1425,
+    date: iso(-day),
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  const mock = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('maplestory.nexon.com')) {
+      return new Response(
+        webNoticeHtml(
+          '썬데이 메이플 수정 제목',
+          '<div class="gen_container"><img src="https://lwi.nexon.com/modified.png"><p>웹 수정본 큐브 내용</p></div>'
+        ),
+        { headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    if (url.includes('/detail')) {
+      return Response.json({
+        contents: '<div class="gen_container"><img src="https://lwi.nexon.com/old.png"><p>SELECTION 티저</p></div>',
+      });
+    }
+    return Response.json({ event_notice: [webNotice] });
+  }) as typeof fetch;
+
+  const result = await fetchSundayEvent('k', now, mock);
+  assert.equal(result.notice?.noticeId, 1425);
+  assert.equal(result.notice?.title, '썬데이 메이플 수정 제목');
+  assert.equal(result.notice?.imageUrl, 'https://lwi.nexon.com/modified.png');
+  assert.ok(result.notice?.contentsHtml.includes('웹 수정본 큐브 내용'));
+  assert.ok(!result.notice?.contentsHtml.includes('old.png'));
+});
+
+test('fetchSundayEvent: 웹 본문 조회 실패 시 API 본문으로 폴백', async () => {
+  const webNotice: EventNotice = {
+    title: '썬데이 메이플',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    thumbnail_url: 'https://cdn.example.com/thumb-1425.png',
+    notice_id: 1425,
+    date: iso(-day),
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  const mock = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('maplestory.nexon.com')) return new Response('err', { status: 500 });
+    if (url.includes('/detail')) {
+      return Response.json({ contents: '<img src="https://cdn.example.com/detail.png">' });
+    }
+    return Response.json({ event_notice: [webNotice] });
+  }) as typeof fetch;
+
+  const result = await fetchSundayEvent('k', now, mock);
+  assert.equal(result.notice?.imageUrl, 'https://cdn.example.com/detail.png');
+});
+
+test('runPeriodicRefresh: API는 구본이어도 웹 수정본을 감지해 캐시 갱신·수정 푸시 1회 발송', async () => {
+  const previousNotice: SundayEventNotice = {
+    noticeId: 1425,
+    title: '썬데이 메이플',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    imageUrl: 'https://lwi.nexon.com/old.png',
+    startAt: '2026-05-24 01:00',
+    endAt: '2026-05-26 01:00',
+    dateEventEnd: iso(day),
+    contentsHtml: '<p>이전 본문</p><img src="https://lwi.nexon.com/old.png">',
+  };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: new Date(now.getTime() - 3600_000).toISOString(), notice: previousNotice },
+  });
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  let pushCalls = 0;
+  const listNotice: EventNotice = {
+    title: '썬데이 메이플',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    thumbnail_url: 'https://cdn.example.com/thumb-1425.png',
+    notice_id: 1425,
+    date: iso(-day),
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('maplestory.nexon.com')) {
+      return new Response(
+        webNoticeHtml(
+          '썬데이 메이플',
+          '<div class="gen_container"><img src="https://lwi.nexon.com/modified.png"><p>웹 수정본 본문</p></div>'
+        ),
+        { headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) {
+        // API는 아직 구본을 반환하는 상황.
+        return Response.json({ contents: previousNotice.contentsHtml });
+      }
+      return Response.json({ event_notice: [listNotice] });
+    }
+    pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+
+  const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid });
+  assert.deepEqual(r1, { action: 'refreshed' });
+  const cached = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
+  assert.ok(cached?.notice?.contentsHtml.includes('웹 수정본 본문'));
+  assert.equal(cached?.notice?.imageUrl, 'https://lwi.nexon.com/modified.png');
+  assert.equal(pushCalls, 1);
+
+  const changes = await kv.list({ prefix: `${NOTICE_CHANGE_PREFIX}1425:` });
+  assert.equal(changes.keys.length, 1);
+  const record = await kv.get<{ pushDispatched: boolean }>(changes.keys[0].name, 'json');
+  assert.equal(record?.pushDispatched, true);
 });
