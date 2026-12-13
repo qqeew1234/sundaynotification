@@ -468,7 +468,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     const scheduled = await runScheduledSync(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
     const periodic = await runPeriodicRefresh(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
     await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, now, fetch);
-    const ok = scheduled.action !== 'failed' || periodic.action !== 'failed';
+    // 한쪽만 성공해도 성공으로 보고하면 스케줄 실패가 GitHub Actions UI에 가려진다.
+    const ok = scheduled.action !== 'failed' && periodic.action !== 'failed';
     return Response.json(
       { status: ok ? 'ok' : 'error', scheduled, periodic },
       { status: ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } }
@@ -491,8 +492,14 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
 
     let response: Response;
     if (path === '/api/health') {
+      const cached = await readCachedSundayEvent(env.SUNDAY_KV);
       response = Response.json(
-        { status: 'ok', service: 'sundaynotification' },
+        {
+          status: 'ok',
+          service: 'sundaynotification',
+          lastSyncAt: cached?.fetchedAt ?? null,
+          summaryPending: Boolean(cached?.summaryPendingSince),
+        },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     } else if (path === '/api/sunday-event') {

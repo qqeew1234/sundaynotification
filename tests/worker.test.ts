@@ -541,12 +541,29 @@ test('buildShareText: 제목 + 요약 + 빈 줄 + ?notice={id} URL 3단 형식, 
 
 // ---------- worker 엔드포인트 / SSR 라우팅 ----------
 
-test('GET /api/health: 200 + 보안 헤더(CSP) 포함', async () => {
+test('GET /api/health: 200 + 보안 헤더(CSP) 포함, 동기화 상태 필드 노출', async () => {
   const fetchApp = createApp(createMockKv());
   const res = await fetchApp('/api/health');
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('Content-Security-Policy'), CSP_POLICY);
-  assert.deepEqual(await res.json(), { status: 'ok', service: 'sundaynotification' });
+  assert.deepEqual(await res.json(), {
+    status: 'ok',
+    service: 'sundaynotification',
+    lastSyncAt: null,
+    summaryPending: false,
+  });
+
+  const pendingKv = createMockKv({
+    [KV_CACHE_KEY]: {
+      fetchedAt: '2026-05-25T00:00:00.000Z',
+      notice: sampleNotice(1421),
+      summaryPendingSince: '2026-05-25T00:00:00.000Z',
+    },
+  });
+  const pendingRes = await createApp(pendingKv)('/api/health');
+  const pendingBody = (await pendingRes.json()) as { lastSyncAt: string | null; summaryPending: boolean };
+  assert.equal(pendingBody.lastSyncAt, '2026-05-25T00:00:00.000Z');
+  assert.equal(pendingBody.summaryPending, true);
 });
 
 test('로컬 dev 호스트: DEV CSP 적용 + HSTS 없음, 운영 호스트는 기존 CSP 유지', async () => {
@@ -744,6 +761,39 @@ test('POST /internal/sync: 올바른 시크릿이면 동기화를 실행하고 �
     assert.equal(body.status, 'ok');
     assert.equal(body.scheduled.action, 'synced');
     assert.equal(body.periodic.action, 'skipped_fresh');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('POST /internal/sync: scheduled·periodic 모두 실패하면 502로 노출 (마스킹 금지)', async () => {
+  const kv = createMockKv();
+  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      return new Response('err', { status: 500 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await app('/internal/sync', {
+      method: 'POST',
+      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 502);
+    const body = (await res.json()) as {
+      status: string;
+      scheduled: { action: string };
+      periodic: { action: string };
+    };
+    assert.equal(body.status, 'error');
+    assert.equal(body.scheduled.action, 'failed');
+    assert.equal(body.periodic.action, 'failed');
   } finally {
     globalThis.fetch = originalFetch;
   }
