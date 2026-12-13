@@ -1,11 +1,12 @@
 name: Scheduled Sync
 
 # 주기 동기화는 GitHub Actions schedule이 담당한다 (Workers Cron 사용 금지, AGENTS.md 참고).
-# 15분마다 Worker의 내부 동기화 엔드포인트를 호출한다. GitHub cron은 best-effort라 지연/누락될 수 있으며,
-# 그 경우에도 요청 시점 stale 재검증(handleSundayEvent)이 수정본 반영을 보완한다.
+# 15분마다(비정각 분: 7,22,37,52 UTC) Worker의 내부 동기화 엔드포인트를 호출한다.
+# GitHub cron은 best-effort라 지연/누락될 수 있으며, 그 경우에도 요청 시점 stale 재검증(handleSundayEvent)이 수정본 반영을 보완한다.
+# 참고: 공공 저장소는 60일 무활동 시 스케줄이 자동 비활성화되고, cron 변경 커밋으로 재활성화된다(docs/audit-2026-12-13-schedule-and-sync.md).
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +29,7 @@ jobs:
             echo "SYNC_SECRET is not set in GitHub Secrets; skipping sync trigger."
             exit 1
           fi
-          curl -fsS -X POST \
+          curl -fsS --retry 2 --retry-delay 5 --max-time 240 -X POST \
             -H "x-sync-secret: $SYNC_SECRET" \
             -H "Content-Type: application/json" \
             -d '{}' \

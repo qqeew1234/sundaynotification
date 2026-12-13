@@ -1056,3 +1056,16 @@ test('페이지 경로에 POST: 405', async () => {
   assert.equal(res.status, 405);
   assert.equal(res.headers.get('Allow'), 'GET, HEAD');
 });
+
+test('sync 워크플로: schedule cron이 비정각에 존재하고 내부 동기화 호출 계약을 유지', async () => {
+  const yaml = await readFile(new URL('../.github/workflows/sync.yml', import.meta.url), 'utf-8');
+  const cron = /cron:\s*'([^']+)'/.exec(yaml)?.[1];
+  assert.ok(cron, 'schedule cron이 따옴표 포함 한 줄로 존재해야 함');
+  const [minute] = cron!.split(' ');
+  assert.equal(minute, '7,22,37,52', '정각 부하 회피를 위해 비정각 분이어야 함 (60일 무활동 비활성화 후 cron 변경으로 재활성화)');
+  assert.match(yaml, /workflow_dispatch:/);
+  assert.match(yaml, /POST \/internal\/sync|https:\/\/sundaynotification\.yunyun\.page\/internal\/sync/);
+  assert.match(yaml, /x-sync-secret/);
+  assert.match(yaml, /--max-time/);
+  assert.match(yaml, /concurrency:/);
+});
