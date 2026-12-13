@@ -22,7 +22,15 @@ import {
   validatePushSubscription,
 } from '../worker/push.ts';
 import type { PushKvStore, VapidConfig } from '../worker/push.ts';
-import { KV_CACHE_KEY, isKstFriday, readCachedAiSummary, runPeriodicRefresh, runScheduledSync, toApiResponse } from '../worker/sync.ts';
+import {
+  KV_CACHE_KEY,
+  isKstFriday,
+  readCachedAiSummary,
+  runPeriodicRefresh,
+  runScheduledSync,
+  syncSundayEventToKv,
+  toApiResponse,
+} from '../worker/sync.ts';
 import type { CachedSundayEvent } from '../worker/sync.ts';
 import {
   findPendingNoticeChange,
@@ -848,4 +856,104 @@ test('runPeriodicRefresh: 동시 호출은 singleflight로 합쳐져 Nexon 조�
   assert.deepEqual(r2, { action: 'refreshed' });
   assert.equal(listCalls, 1);
   assert.equal(pushCalls, 1);
+});
+
+test('extractWebNoticeModifyTime: qs_title이 없으면 하단 다른 공지의 data-modifytime으로 오염되지 않음', () => {
+  const html = [
+    '<html><body>',
+    '<div class="new_board_con"><p>본문 내용</p></div>',
+    '<ul class="other_events"><li><em class="modify_common" data-modifytime="2026-11-19 10:00">수정</em> VIP 사우나</li></ul>',
+    '</body></html>',
+  ].join('');
+  assert.equal(extractWebNoticeModifyTime(html), null);
+});
+
+test('runPeriodicRefresh: 이미 발송한 공지의 본문만 수정(이미지 동일) 시 요약 실패하면 수정 푸시를 보류하고 복구 후 1회 발송', async () => {
+  const sameImage = 'https://cdn.example.com/same-sunday.png';
+  const previousNotice: SundayEventNotice = {
+    noticeId: 2,
+    title: '썬데이 메이플 - 2주차',
+    url: 'https://example.com/2',
+    imageUrl: sameImage,
+    startAt: '2026-05-24 01:00',
+    endAt: '2026-05-26 01:00',
+    dateEventEnd: iso(day),
+    contentsHtml: `<p>이전 본문</p><img src="${sameImage}" fetchpriority="high" decoding="async">`,
+  };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: new Date(now.getTime() - 3600_000).toISOString(), notice: previousNotice },
+    [KV_LAST_NOTIFIED_KEY]: {
+      noticeId: 2,
+      imageUrl: sameImage,
+      notifiedAt: new Date(now.getTime() - 7200_000).toISOString(),
+    },
+  });
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+
+  let geminiPhase: 'fail' | 'ok' = 'fail';
+  let pushCalls = 0;
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      if (geminiPhase === 'fail') return new Response('overloaded', { status: 500 });
+      return Response.json({
+        output_text: JSON.stringify({ summary: '수정된 혜택 요약', highlights: ['수정 항목'] }),
+      });
+    }
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) {
+        return Response.json({
+          contents: `<p>수정된 본문</p><img src="${sameImage}">`,
+        });
+      }
+      return Response.json({ event_notice: [notices[1]] });
+    }
+    pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+
+  const gemini = { apiKey: 'gk' };
+  const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
+  assert.deepEqual(r1, { action: 'failed' });
+  assert.equal(pushCalls, 0);
+
+  geminiPhase = 'ok';
+  const r2 = await runPeriodicRefresh(kv, 'k', new Date(now.getTime() + 60_000), mockFetch, { vapid, gemini });
+  assert.deepEqual(r2, { action: 'refreshed' });
+  assert.equal(pushCalls, 1);
+
+  const r3 = await runPeriodicRefresh(kv, 'k', new Date(now.getTime() + 3600_000), mockFetch, { vapid, gemini });
+  assert.deepEqual(r3, { action: 'refreshed' });
+  assert.equal(pushCalls, 1);
+});
+
+test('syncSundayEventToKv: 이미지가 없는 공지는 Gemini 설정 시에도 summaryPendingSince를 남기지 않음', async () => {
+  const kv = createMockKv();
+  const noImageNotice: EventNotice = {
+    title: '썬데이 텍스트 공지',
+    url: 'https://example.com/text-only',
+    notice_id: 99,
+    date: iso(-day),
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  let geminiCalls = 0;
+  const mockFetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      geminiCalls++;
+      return new Response('err', { status: 500 });
+    }
+    if (url.includes('/detail')) {
+      return Response.json({ contents: '<p>이미지가 없는 텍스트 공지입니다.</p>' });
+    }
+    return Response.json({ event_notice: [noImageNotice] });
+  }) as typeof fetch;
+
+  await syncSundayEventToKv(kv, 'k', now, mockFetch, { gemini: { apiKey: 'gk' } });
+  const cached = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
+  assert.equal(cached?.notice?.noticeId, 99);
+  assert.equal(cached?.summaryPendingSince, undefined);
+  assert.equal(geminiCalls, 0);
 });

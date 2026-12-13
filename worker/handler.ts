@@ -464,9 +464,15 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       vapid: getVapidConfig(env),
       gemini: getGeminiConfig(env),
     };
-    // 순차 실행: 당일 1회 동기화를 먼저 끝낸 뒤 주기적 갱신이 신선도를 보고 건너뛰게 한다.
+    // 순차 실행: 당일 1회 동기화가 이미 실행(성공/대기/실패)됐으면
+    // 같은 요청 안에서 periodic이 중복 sync/Gemini 호출을 반복하지 않도록 건너뛴다.
     const scheduled = await runScheduledSync(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
-    const periodic = await runPeriodicRefresh(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
+    const periodic =
+      scheduled.action === 'skipped_success' || scheduled.action === 'skipped_exhausted'
+        ? await runPeriodicRefresh(env.SUNDAY_KV, apiKey, now, fetch, syncOptions)
+        : scheduled.action === 'failed'
+          ? ({ action: 'skipped_after_scheduled' } as const)
+          : ({ action: 'skipped_fresh' } as const);
     await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, now, fetch);
     // 한쪽만 성공해도 성공으로 보고하면 스케줄 실패가 GitHub Actions UI에 가려진다.
     const ok = scheduled.action !== 'failed' && periodic.action !== 'failed';

@@ -5,7 +5,7 @@ import {
 } from './nexon.ts';
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
-import { isAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
+import { isAlreadyNotified, isUpdateAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
 import { GEMINI_DEFAULT_MODEL, summarizeSundayNotice } from './gemini.ts';
 import type { GeminiConfig } from './gemini.ts';
@@ -175,7 +175,8 @@ async function resolvePushSummaryText(
   gemini: GeminiConfig | null | undefined,
   fetchImpl: typeof fetch,
   now: Date,
-  ensuredSummary?: CachedAiSummary | null
+  ensuredSummary?: CachedAiSummary | null,
+  updateKey?: string
 ): Promise<PushSummaryResolution> {
   if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
 
@@ -184,9 +185,13 @@ async function resolvePushSummaryText(
       ? ensuredSummary
       : await ensureAiSummary(pushKv, notice, gemini, fetchImpl, now);
 
-  // 이미 알린 공지/이미지 조합이면 발송은 건너뛰지만(notify가 중복 차단),
+  // 이미 알린 공지/수정 해시면 발송은 건너뛰지만(notify가 중복 차단),
   // 위에서 OG용 요약을 이미 확보했으므로 그 결과를 그대로 넘긴다.
-  if (await isAlreadyNotified(pushKv, notice)) {
+  // 단, 본문 수정(updateKey)은 이미지가 같아도 신규 발송 대상이므로 수정 키 기준으로 확인한다.
+  const alreadyNotified = updateKey
+    ? await isUpdateAlreadyNotified(pushKv, notice.noticeId, updateKey)
+    : await isAlreadyNotified(pushKv, notice);
+  if (alreadyNotified) {
     return { shouldSend: true, summaryText: ensured?.summary ?? null };
   }
 
@@ -314,10 +319,10 @@ export function toApiResponse(
   };
 }
 
-// 동시 sync 호출(스케줄/온디맨드 재검증 경합)을 하나의 실행으로 합친다.
+// 동시 sync 호출(스케줄/온디맨드 재검증 경합)을 KV 인스턴스 단위로 하나의 실행으로 합친다.
 // 서로 다른 isolate 사이의 경합은 KV 일관성 한계로 강한 보장이 안 되므로,
 // 푸시 멱등성 키가 최종 방어선 역할을 한다.
-let inFlightSync: Promise<SundayEventApiResponse> | null = null;
+const inFlightSyncs = new WeakMap<KvStore, Promise<SundayEventApiResponse>>();
 
 export function syncSundayEventToKv(
   kv: KvStore,
@@ -326,15 +331,18 @@ export function syncSundayEventToKv(
   fetchImpl: typeof fetch = fetch,
   options?: SyncOptions
 ): Promise<SundayEventApiResponse> {
-  if (inFlightSync) return inFlightSync;
-  inFlightSync = (async () => {
+  const existing = inFlightSyncs.get(kv);
+  if (existing) return existing;
+  let pending: Promise<SundayEventApiResponse> | null = null;
+  pending = (async () => {
     try {
       return await syncSundayEventToKvInternal(kv, apiKey, now, fetchImpl, options);
     } finally {
-      inFlightSync = null;
+      if (inFlightSyncs.get(kv) === pending) inFlightSyncs.delete(kv);
     }
   })();
-  return inFlightSync;
+  inFlightSyncs.set(kv, pending);
+  return pending;
 }
 
 async function syncSundayEventToKvInternal(
@@ -381,10 +389,14 @@ async function syncSundayEventToKvInternal(
 
   // 넥슨 업데이트를 받아온 시점에 AI 요약을 생성·캐시한다 (푸시/공유 미리보기 공용).
   // 본문 캐시 기록보다 먼저 확보해 요약 보류 여부를 같은 페이로드에 실을 수 있게 한다.
-  const geminiConfigured = Boolean(result.notice && options?.gemini?.apiKey?.trim());
+  // 이미지가 없는 공지는 요약 생성 대상이 아니므로 summaryPendingSince를 남기지 않는다.
+  const hasSummaryImages = Boolean(
+    result.notice && (extractImageUrls(result.notice.contentsHtml).length > 0 || result.notice.imageUrl)
+  );
+  const geminiConfigured = Boolean(hasSummaryImages && options?.gemini?.apiKey?.trim());
   const ensuredSummary =
-    result.notice && options?.gemini?.apiKey?.trim()
-      ? await ensureAiSummary(kv, result.notice, options.gemini, fetchImpl, now)
+    geminiConfigured && result.notice
+      ? await ensureAiSummary(kv, result.notice, options?.gemini, fetchImpl, now)
       : undefined;
 
   const payload: CachedSundayEvent = {
@@ -404,6 +416,9 @@ async function syncSundayEventToKvInternal(
   if (result.notice?.imageUrl && options?.vapid) {
     const pushTarget = options.pushKv ?? (isPushKvStore(kv) ? kv : null);
     if (pushTarget) {
+      const updateKey = detectedChange?.changedFields.includes('contentsHtml')
+        ? detectedChange.currentHash
+        : undefined;
       let resolution: PushSummaryResolution;
       try {
         resolution = await resolvePushSummaryText(
@@ -412,7 +427,8 @@ async function syncSundayEventToKvInternal(
           options.gemini,
           fetchImpl,
           now,
-          ensuredSummary
+          ensuredSummary,
+          updateKey
         );
       } catch (err) {
         console.error(
@@ -435,9 +451,6 @@ async function syncSundayEventToKvInternal(
         }
       } else {
         try {
-          const updateKey = detectedChange?.changedFields.includes('contentsHtml')
-            ? detectedChange.currentHash
-            : undefined;
           const dispatch = await notifySubscribersIfNewImage(
             pushTarget,
             options.vapid,
@@ -493,6 +506,7 @@ async function syncSundayEventToKvInternal(
 export type PeriodicRefreshResult =
   | { action: 'refreshed' }
   | { action: 'skipped_fresh' }
+  | { action: 'skipped_after_scheduled' }
   | { action: 'failed' };
 
 /**

@@ -235,8 +235,9 @@ export function extractWebNoticeModifyTime(html: string): string | null {
     /<p\b[^>]*\bclass\s*=\s*(?:"[^"]*\bqs_title\b[^"]*"|'[^']*\bqs_title\b[^']*')[^>]*>([\s\S]*?)<\/p>/i.exec(
       html
     );
-  const raw = block?.[1] ?? html;
-  return /data-modifytime\s*=\s*["']([^"']+)["']/i.exec(raw)?.[1] ?? null;
+  // 페이지 하단 다른 공지 목록의 data-modifytime으로 오염되지 않도록 qs_title 내부만 검사한다.
+  if (!block?.[1]) return null;
+  return /data-modifytime\s*=\s*["']([^"']+)["']/i.exec(block[1])?.[1] ?? null;
 }
 
 function parseWebModifyTimeMs(value: string | null): number | null {

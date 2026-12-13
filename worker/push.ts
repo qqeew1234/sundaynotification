@@ -177,6 +177,29 @@ export async function isAlreadyNotified(
   }
 }
 
+export async function isUpdateAlreadyNotified(
+  kv: PushKvStore,
+  noticeId: number,
+  updateKey: string
+): Promise<boolean> {
+  try {
+    const existingUpdate = await kv.get<{ changeHash: string }>(
+      `${KV_LAST_UPDATED_NOTIFIED_PREFIX}${noticeId}:${updateKey}`,
+      'json'
+    );
+    return existingUpdate?.changeHash === updateKey;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'push_last_updated_notified_read_failed',
+        noticeId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return false;
+  }
+}
+
 function formatPushTitle(startAt: string): string {
   const parsed = parseYmd(startAt);
   if (!parsed) return '썬데이 메이플';
@@ -268,11 +291,7 @@ export async function notifySubscribersIfNewImage(
   }
 
   if (updateKey) {
-    const existingUpdate = await kv.get<{ changeHash: string }>(
-      `${KV_LAST_UPDATED_NOTIFIED_PREFIX}${notice.noticeId}:${updateKey}`,
-      'json'
-    );
-    if (existingUpdate?.changeHash === updateKey) {
+    if (await isUpdateAlreadyNotified(kv, notice.noticeId, updateKey)) {
       return { action: 'skipped_already_notified', sent: 0, failed: 0, removed: 0 };
     }
   } else if (await isAlreadyNotified(kv, notice)) {

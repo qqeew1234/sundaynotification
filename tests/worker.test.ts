@@ -13,8 +13,9 @@ import {
 import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
 import { CSP_POLICY, DEV_CSP_POLICY, isLocalDevHost } from '../worker/security.ts';
 import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage, sundayTitle } from '../worker/seo.ts';
-import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
+import { KV_CACHE_KEY, KV_SYNC_STATE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
+import { getKstDateString } from '../worker/nexon.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { noticeHash } from '../worker/change.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
@@ -778,8 +779,58 @@ test('POST /internal/sync: 올바른 시크릿이면 동기화를 실행하고 �
   }
 });
 
-test('POST /internal/sync: scheduled·periodic 모두 실패하면 502로 노출 (마스킹 금지)', async () => {
+test('POST /internal/sync: scheduled 실패 시 periodic을 중복 실행하지 않고 502로 노출', async () => {
   const kv = createMockKv();
+  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
+
+  let nexonCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      nexonCalls++;
+      return new Response('err', { status: 500 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const res = await app('/internal/sync', {
+      method: 'POST',
+      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 502);
+    assert.equal(nexonCalls, 1);
+    const body = (await res.json()) as {
+      status: string;
+      scheduled: { action: string };
+      periodic: { action: string };
+    };
+    assert.equal(body.status, 'error');
+    assert.equal(body.scheduled.action, 'failed');
+    assert.equal(body.periodic.action, 'skipped_after_scheduled');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('POST /internal/sync: scheduled가 skipped_success여도 periodic이 실패하면 502로 노출', async () => {
+  const todayKst = getKstDateString(new Date());
+  const kv = createMockKv({
+    [KV_SYNC_STATE_KEY]: {
+      dateKst: todayKst,
+      status: 'success',
+      attempts: 1,
+      lastAttemptAt: new Date().toISOString(),
+      lastSuccessAt: new Date().toISOString(),
+      lastError: null,
+    },
+    [KV_CACHE_KEY]: {
+      fetchedAt: new Date(Date.now() - 3600_000).toISOString(),
+      notice: sampleNotice(1425, '썬데이 메이플'),
+    },
+  });
   const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
 
   const originalFetch = globalThis.fetch;
@@ -804,7 +855,7 @@ test('POST /internal/sync: scheduled·periodic 모두 실패하면 502로 노출
       periodic: { action: string };
     };
     assert.equal(body.status, 'error');
-    assert.equal(body.scheduled.action, 'failed');
+    assert.equal(body.scheduled.action, 'skipped_success');
     assert.equal(body.periodic.action, 'failed');
   } finally {
     globalThis.fetch = originalFetch;

@@ -81,3 +81,20 @@
 8. 관측성: `/api/health`에 `lastSyncAt`, `summaryPending` 추가.
 
 잔여 리스크(의도적 보류): 온디맨드 응답 지연(M4), isolate 간 동시성(M2의 tag 정책 포함), GitHub 스케줄의 best-effort 지연 자체는 구조상 제거 불가 — health의 lastSyncAt으로 침묵을 감지하는 것이 완화책입니다.
+
+## 4. 후속 점검 및 원인 정정 (2026-12-13 13:20~13:50 KST)
+
+### 스케줄 미발화 원인 정정
+- 1절의 "공개 저장소 186일 무활동으로 인한 60일 자동 비활성화" 가설은 교차 검증 결과 오진으로 확인됐습니다.
+- 같은 계정(`qqeew1234`)의 다른 저장소들(비공개·신규 공개 저장소 포함)의 `event=schedule` 실제 실행 이력:
+  - `maple-patch-core` (private, `0 * * * *` 매시간): 최근 10회 실제 간격 **10시간 38분 ~ 17시간 03분**
+  - `value-rate-ai` (신규 public, `0 0 * * *` 매일 00:00 UTC): 3일 연속 **+13h 47m ~ +14h 18m 지연**
+  - `yunyun-page` (private, `0 15 * * *` 매일 15:00 UTC): 4일 연속 **+10h ~ +16h 25m 지연**
+- 즉, `sync.yml`(12-12 13:28 UTC 등록)이 첫 발화(~14시간 대기) 직전인 03:15 UTC에 cron 수정, 03:58 UTC에 `scheduled-sync.yml` 재등록으로 대기열이 초기화된 것이며, GitHub Actions `schedule` 자체의 10~17시간 지연이 실제 원인입니다.
+- 초저지연이 필수 조건은 아니므로 `AGENTS.md`의 GitHub Actions + 온디맨드 재검증 구조를 유지합니다.
+
+### 추가 수정한 동기화 파이프라인 버그 4건
+1. **`POST /internal/sync` 중복 sync 호출 차단 (`worker/handler.ts`)**: `runScheduledSync`가 이번 요청에서 이미 동기화를 시도(`synced`/`waiting_notice`/`failed`)했으면 `runPeriodicRefresh`를 중복 실행하지 않도록 변경(실패 시 502 노출은 유지).
+2. **웹 수정 시각 추출 오염 차단 (`worker/nexon.ts`)**: `extractWebNoticeModifyTime`의 `block?.[1] ?? html` 폴백을 제거해 `qs_title` 미매칭 시 하단 다른 이벤트 목록의 과거 `data-modifytime`으로 오염되지 않도록 수정.
+3. **본문만 수정(이미지 동일) 시 요약 누락 푸시 방지 (`worker/sync.ts`, `worker/push.ts`)**: `resolvePushSummaryText`가 `updateKey`가 있을 때는 `isAlreadyNotified` 대신 `isUpdateAlreadyNotified`를 확인해, Gemini 요약 실패 시 요약 없는 폴백 문구로 수정 푸시가 발송되지 않도록 수정.
+4. **이미지 없는 공지 `summaryPendingSince` 고착 방지 (`worker/sync.ts`)**: 이미지가 없는 공지는 Gemini 요약 대상에서 제외해 `summaryPendingSince`가 영구 유지되지 않도록 수정. singleflight 맵도 `WeakMap<KvStore, ...>`로 격리.
