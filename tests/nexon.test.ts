@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   extractFirstImageUrl,
   extractWebNoticeContents,
+  extractWebNoticeModifyTime,
   extractWebNoticeTitle,
   fetchSundayEvent,
   filterSundayEvents,
@@ -572,6 +573,7 @@ test('extractWebNoticeContents/Title: 중첩 div 본문을 균형 있게 추출�
   assert.ok(contents?.includes('본문'));
   assert.ok(!contents?.includes('뒤에 오는 내용'));
   assert.equal(extractWebNoticeTitle(html), '썬데이 메이플');
+  assert.equal(extractWebNoticeModifyTime(html), '2026-12-12 19:00');
   assert.equal(extractWebNoticeContents('<html><body>없음</body></html>'), null);
 });
 
@@ -695,4 +697,69 @@ test('runPeriodicRefresh: API는 구본이어도 웹 수정본을 감지해 캐�
   assert.equal(changes.keys.length, 1);
   const record = await kv.get<{ pushDispatched: boolean }>(changes.keys[0].name, 'json');
   assert.equal(record?.pushDispatched, true);
+});
+
+test('fetchSundayEvent: 웹 수정 시각이 API date보다 오래되면 웹이 달라도 API 본문·제목을 우선', async () => {
+  const listNotice: EventNotice = {
+    title: '썬데이 메이플 API 제목',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    thumbnail_url: 'https://cdn.example.com/thumb-1425.png',
+    notice_id: 1425,
+    date: '2026-12-13T10:00+09:00',
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  const mock = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('maplestory.nexon.com')) {
+      return new Response(
+        webNoticeHtml(
+          '썬데이 메이플 웹 제목',
+          '<div class="gen_container"><img src="https://lwi.nexon.com/web-old.png"><p>웹 구버전 본문 내용입니다</p></div>'
+        ),
+        { headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    if (url.includes('/detail')) {
+      return Response.json({
+        title: '썬데이 메이플 API 제목',
+        date: '2026-12-13T10:00+09:00',
+        contents: '<div class="gen_container"><img src="https://lwi.nexon.com/api-new.png"><p>API 최신 본문 내용입니다</p></div>',
+      });
+    }
+    return Response.json({ event_notice: [listNotice] });
+  }) as typeof fetch;
+
+  const result = await fetchSundayEvent('k', now, mock);
+  assert.equal(result.notice?.title, '썬데이 메이플 API 제목');
+  assert.equal(result.notice?.imageUrl, 'https://lwi.nexon.com/api-new.png');
+  assert.ok(result.notice?.contentsHtml.includes('API 최신 본문'));
+});
+
+test('fetchSundayEvent: 웹 본문이 의미 없는 짧은 추출이면 API 본문으로 폴백', async () => {
+  const listNotice: EventNotice = {
+    title: '썬데이 메이플',
+    url: 'https://maplestory.nexon.com/News/Event/1425',
+    thumbnail_url: 'https://cdn.example.com/thumb-1425.png',
+    notice_id: 1425,
+    date: iso(-day),
+    date_event_start: iso(-60_000),
+    date_event_end: iso(day),
+  };
+  const mock = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('maplestory.nexon.com')) {
+      return new Response(webNoticeHtml('썬데이 메이플', '<p>짧</p>'), {
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+    if (url.includes('/detail')) {
+      return Response.json({ contents: '<img src="https://cdn.example.com/detail.png"><p>정상적인 길이의 API 본문 내용</p>' });
+    }
+    return Response.json({ event_notice: [listNotice] });
+  }) as typeof fetch;
+
+  const result = await fetchSundayEvent('k', now, mock);
+  assert.equal(result.notice?.imageUrl, 'https://cdn.example.com/detail.png');
+  assert.ok(result.notice?.contentsHtml.includes('정상적인 길이의 API 본문'));
 });

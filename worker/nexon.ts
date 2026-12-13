@@ -19,6 +19,7 @@ export interface EventNoticeResponse {
 export interface EventDetailResponse {
   title?: string;
   contents?: string;
+  date?: string;
 }
 
 export interface SundayEventNotice {
@@ -229,9 +230,31 @@ export function extractWebNoticeTitle(html: string): string | null {
   return text || null;
 }
 
+export function extractWebNoticeModifyTime(html: string): string | null {
+  const block =
+    /<p\b[^>]*\bclass\s*=\s*(?:"[^"]*\bqs_title\b[^"]*"|'[^']*\bqs_title\b[^']*')[^>]*>([\s\S]*?)<\/p>/i.exec(
+      html
+    );
+  const raw = block?.[1] ?? html;
+  return /data-modifytime\s*=\s*["']([^"']+)["']/i.exec(raw)?.[1] ?? null;
+}
+
+function parseWebModifyTimeMs(value: string | null): number | null {
+  if (!value) return null;
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?/.exec(value.trim());
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}T${m[2]}:${m[3] ?? '00'}+09:00`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function strippedTextLength(html: string): number {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+}
+
 interface WebNoticeContent {
   contentsHtml: string;
   title: string | null;
+  modifyTimeMs: number | null;
 }
 
 // 넥슨 웹페이지 본문 조회. 웹에서 수정한 공지는 Open API 상세에 한동안(또는 전혀)
@@ -268,7 +291,11 @@ async function fetchWebNoticeContent(
     const html = await res.text();
     const contentsHtml = extractWebNoticeContents(html);
     if (!contentsHtml) return null;
-    return { contentsHtml, title: extractWebNoticeTitle(html) };
+    return {
+      contentsHtml,
+      title: extractWebNoticeTitle(html),
+      modifyTimeMs: parseWebModifyTimeMs(extractWebNoticeModifyTime(html)),
+    };
   } catch (err) {
     console.error(
       JSON.stringify({
@@ -287,21 +314,39 @@ async function resolveWebNoticePreference(
   fetchImpl: typeof fetch,
   noticeId: number,
   webUrl: string,
-  apiContentsRaw: string | null
+  apiContentsRaw: string | null,
+  apiRefTimeMs: number | null = null
 ): Promise<{ contentsHtml: string; webTitle: string | null }> {
   const apiSanitized = apiContentsRaw ? sanitizeNoticeHtml(apiContentsRaw) : '';
   const web = await fetchWebNoticeContent(fetchImpl, webUrl);
   if (!web) return { contentsHtml: apiSanitized || DETAIL_FALLBACK, webTitle: null };
 
   const webSanitized = sanitizeNoticeHtml(web.contentsHtml);
-  if (!webSanitized.trim()) {
-    return { contentsHtml: apiSanitized || DETAIL_FALLBACK, webTitle: web.title };
+  // 부분 추출/봇 페이지 등 의미 없는 웹 본문은 API를 덮지 않는다.
+  const webHasImage = /<img\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(webSanitized);
+  if (!webSanitized.trim() || (strippedTextLength(webSanitized) < 10 && !webHasImage)) {
+    return { contentsHtml: apiSanitized || DETAIL_FALLBACK, webTitle: null };
   }
   if (
     apiSanitized &&
     normalizeNoticeHtmlForCompare(apiSanitized) === normalizeNoticeHtmlForCompare(webSanitized)
   ) {
-    return { contentsHtml: apiSanitized, webTitle: web.title };
+    return { contentsHtml: apiSanitized, webTitle: null };
+  }
+  // 버전 기준: 웹 수정 시각이 API 기준 시각보다 오래됐으면 API를 정본으로 본다.
+  // (수정 시각이 없는 공지는 기존처럼 내용 차이로 웹을 우선한다.)
+  const webIsOlder =
+    web.modifyTimeMs !== null && apiRefTimeMs !== null && web.modifyTimeMs <= apiRefTimeMs;
+  if (webIsOlder && apiSanitized) {
+    console.log(
+      JSON.stringify({
+        message: 'nexon_web_notice_older_than_api',
+        noticeId,
+        webModifyTimeMs: web.modifyTimeMs,
+        apiRefTimeMs,
+      })
+    );
+    return { contentsHtml: apiSanitized, webTitle: null };
   }
   if (apiSanitized) {
     console.log(
@@ -310,10 +355,18 @@ async function resolveWebNoticePreference(
         noticeId,
         apiLength: apiSanitized.length,
         webLength: webSanitized.length,
+        webModifyTimeMs: web.modifyTimeMs,
+        apiRefTimeMs,
       })
     );
   }
   return { contentsHtml: webSanitized, webTitle: web.title };
+}
+
+function parseApiRefTimeMs(value: string | undefined | null): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 async function getJson<T>(fetchImpl: typeof fetch, url: string, apiKey: string): Promise<T> {
@@ -345,6 +398,7 @@ export async function fetchSundayEvent(
   let notice: SundayEventNotice | null = null;
   if (latest) {
     let apiContents: string | null = null;
+    let apiRefTimeMs = parseApiRefTimeMs(latest.date);
     let detailError: unknown = null;
     try {
       const detail = await getJson<EventDetailResponse>(
@@ -353,6 +407,7 @@ export async function fetchSundayEvent(
         apiKey
       );
       apiContents = detail.contents ?? null;
+      apiRefTimeMs = parseApiRefTimeMs(detail.date) ?? apiRefTimeMs;
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -369,7 +424,8 @@ export async function fetchSundayEvent(
       fetchImpl,
       latest.notice_id,
       sanitizeUrl(latest.url),
-      apiContents
+      apiContents,
+      apiRefTimeMs
     );
     if (detailError && throwOnDetailError && resolved.contentsHtml === DETAIL_FALLBACK) {
       throw detailError;
@@ -417,7 +473,8 @@ export async function refreshSundayEventNotice(
     fetchImpl,
     notice.noticeId,
     notice.url,
-    detail?.contents ?? null
+    detail?.contents ?? null,
+    parseApiRefTimeMs(detail?.date)
   );
   if (detailError && resolved.contentsHtml === DETAIL_FALLBACK) {
     throw detailError;
