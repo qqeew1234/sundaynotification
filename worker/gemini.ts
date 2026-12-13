@@ -3,7 +3,7 @@ import type { SundayEventNotice } from './nexon.ts';
 
 export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 export const GEMINI_DEFAULT_MODEL = 'gemini-4-hydrogen';
-export const GEMINI_FETCH_TIMEOUT_MS = 30_000;
+export const GEMINI_FETCH_TIMEOUT_MS = 60_000;
 export const GEMINI_IMAGE_HEAD_TIMEOUT_MS = 10_000;
 export const SUMMARY_MAX_IMAGES = 5;
 export const SUMMARY_MAX_CHARS = 300;
