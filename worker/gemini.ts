@@ -232,27 +232,39 @@ export async function summarizeSundayNotice(
       },
     };
 
-    const res = await fetchWithTimeout(
-      fetchImpl,
-      GEMINI_INTERACTIONS_URL,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'Api-Revision': '2026-05-20',
+    // 503/429(과부하·속도 제한성 빠른 실패)는 짧은 백오프 후 1회 재시도한다.
+    // 타임아웃 abort는 이미 예산을 소진했으므로 재시도하지 않고 상위로 넘긴다.
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetchWithTimeout(
+        fetchImpl,
+        GEMINI_INTERACTIONS_URL,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+            'Api-Revision': '2026-05-20',
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-      },
-      config?.fetchTimeoutMs ?? GEMINI_FETCH_TIMEOUT_MS
-    );
-
-    if (!res.ok) {
-      console.error(
-        JSON.stringify({ message: 'gemini_summary_failed', noticeId: notice.noticeId, status: res.status })
+        config?.fetchTimeoutMs ?? GEMINI_FETCH_TIMEOUT_MS
       );
-      return null;
+      if (res.ok) break;
+      const retryable = res.status === 503 || res.status === 429;
+      console.error(
+        JSON.stringify({
+          message: 'gemini_summary_failed',
+          noticeId: notice.noticeId,
+          status: res.status,
+          attempt: attempt + 1,
+          retryable,
+        })
+      );
+      if (!retryable || attempt === 1) return null;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
+    if (!res?.ok) return null;
 
     const payload: unknown = await res.json().catch(() => null);
     const summary = parseGeminiSummary(extractGeminiOutputText(payload));

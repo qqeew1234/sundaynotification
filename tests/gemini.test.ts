@@ -237,6 +237,36 @@ test('summarizeSundayNotice: output_text가 없으면 steps의 model_output 텍�
   assert.deepEqual(result, { summary: '요약 문장', highlights: ['항목1'] });
 });
 
+test('summarizeSundayNotice: 503은 1회 재시도해 복구하고, 500은 재시도하지 않음', async () => {
+  let calls503 = 0;
+  const flaky503 = (async () => {
+    calls503++;
+    if (calls503 === 1) return new Response('overloaded', { status: 503 });
+    return Response.json({
+      output_text: JSON.stringify({ summary: '재시도 성공 요약', highlights: ['항목'] }),
+    });
+  }) as typeof fetch;
+  const recovered = await summarizeSundayNotice(
+    { apiKey: 'k' },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    flaky503
+  );
+  assert.deepEqual(recovered, { summary: '재시도 성공 요약', highlights: ['항목'] });
+  assert.equal(calls503, 2);
+
+  let calls500 = 0;
+  const always500 = (async () => {
+    calls500++;
+    return new Response('err', { status: 500 });
+  }) as typeof fetch;
+  assert.equal(
+    await summarizeSundayNotice({ apiKey: 'k' }, sundayNotice(), ['https://cdn.example.com/main.png'], always500),
+    null
+  );
+  assert.equal(calls500, 1);
+});
+
 test('summarizeSundayNotice: 실패 케이스 모두 null 반환 (던지지 않음)', async () => {
   const notice = sundayNotice();
   const png = ['https://cdn.example.com/main.png'];
