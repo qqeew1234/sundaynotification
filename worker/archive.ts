@@ -3,7 +3,6 @@ import { refreshSundayEventNotice } from './nexon.ts';
 import { saveNoticeChange } from './change.ts';
 
 export const ARCHIVE_PREFIX = 'sunday:archive:v1:';
-const ARCHIVE_REFRESH_RUN_KEY = 'sunday:archive-refresh-state:v1';
 export const ARCHIVE_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const ARCHIVE_REFRESH_AFTER_MS = 25 * 24 * 60 * 60 * 1000;
 export const ARCHIVE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -111,9 +110,8 @@ export async function refreshDueArchivedNotices(
   fetchImpl: typeof fetch = fetch
 ): Promise<void> {
   const attemptDate = now.toISOString().slice(0, 10);
-  const runState = await kv.get<{ date: string }>(ARCHIVE_REFRESH_RUN_KEY, 'json');
-  if (runState?.date === attemptDate) return;
-  await kv.put(ARCHIVE_REFRESH_RUN_KEY, JSON.stringify({ date: attemptDate }), { expirationTtl: 24 * 60 * 60 });
+  // 전역 실행일 게이트는 루프 중간 종료 시 미처리 공지까지 다음 날로 밀어낸다.
+  // 중복 실행 방지는 공지별 refreshAttemptDate(아래 조회 시 기록)로만 한다.
   let cursor: string | undefined;
   do {
     const page = await kv.list({ prefix: ARCHIVE_PREFIX, cursor });

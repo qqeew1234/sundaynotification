@@ -169,6 +169,18 @@ test('refreshDueArchivedNotices: 25일 경과 레코드 상세 갱신 및 refres
   assert.equal(record?.refreshedAt, now.toISOString());
 });
 
+test('refreshDueArchivedNotices: 전역 실행일 게이트가 남아 있어도(중간 종료 잔재) 미시도 공지는 처리', async () => {
+  const kv = createMockKv({
+    'sunday:archive-refresh-state:v1': { date: now.toISOString().slice(0, 10) },
+  });
+  await saveArchivedNotice(kv, sampleNotice(8, '구 제목'), new Date(now.getTime() - 26 * day));
+  const fetchImpl = (async () =>
+    Response.json({ title: '신 제목', contents: '<p>새 내용</p><img src="https://cdn.example.com/new.png">' })) as typeof fetch;
+  await refreshDueArchivedNotices(kv, 'k', now, fetchImpl);
+  const record = await kv.get<ArchivedSundayEvent>(`${ARCHIVE_PREFIX}8`, 'json');
+  assert.equal(record?.notice.title, '신 제목');
+});
+
 // ---------- sync.ts 캐시 스키마 ----------
 
 test('readCachedSundayEvent: 형식이 깨진 캐시 공지는 null 반환(재동기화 유도)', async () => {
