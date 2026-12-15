@@ -76,7 +76,6 @@ jobs:
           NEXON_API_KEY: ${{ secrets.NEXON_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
         run: |
           node -e '
             const { spawnSync } = require("node:child_process");
@@ -84,7 +83,6 @@ jobs:
             if (process.env.NEXON_API_KEY) payload.NEXON_API_KEY = process.env.NEXON_API_KEY;
             if (process.env.GEMINI_API_KEY) payload.GEMINI_API_KEY = process.env.GEMINI_API_KEY;
             if (process.env.VAPID_PRIVATE_KEY) payload.VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
-            if (process.env.SYNC_SECRET) payload.SYNC_SECRET = process.env.SYNC_SECRET;
             const keys = Object.keys(payload);
             if (keys.length === 0) {
               console.log("No Worker secrets configured in GitHub Secrets; skipping sync.");

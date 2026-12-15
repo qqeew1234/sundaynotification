@@ -4,22 +4,22 @@
 
 ## 스케줄링 (중요)
 
-- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/scheduled-sync.yml`이 15분마다(`7,22,37,52 * * * *` UTC, 비정각) Worker의 `POST /internal/sync`를 호출한다.
+- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/scheduled-sync.yml`이 15분마다(`7,22,37,52 * * * *` UTC, 비정각) `scripts/scheduled-sync.mjs`를 실행한다. 러너가 데이터 수집·가공(넥슨 조회, Gemini 요약, 푸시 발송)을 마친 뒤 wrangler CLI(`kv key get/list` 읽기, `kv bulk put`/`kv bulk delete` 쓰기)로 Cloudflare KV(`SUNDAY_KV`)에 직접 기록한다. Worker HTTP 엔드포인트를 경유하지 않는다.
 - **Cloudflare Workers Cron은 사용하지 않는다.**
   - `wrangler.jsonc`에 `triggers.crons`를 넣지 않는다.
   - Worker에 `scheduled` 핸들러를 만들지 않는다.
-  - 기존에 Workers 크론으로 구현돼 있던 작업(일일 동기화, 주기 갱신, 아카이브 갱신)은 전부 위 엔드포인트 경유로 처리한다.
+  - 기존에 Workers 크론으로 구현돼 있던 작업(일일 동기화, 주기 갱신, 아카이브 갱신)은 전부 위 러너 스크립트 경유로 처리한다.
 - GitHub Actions의 역할은 두 가지뿐이다.
   - `deploy.yml`: main 푸시 시 검증 + Cloudflare 배포 + Worker 시크릿 동기화
-  - `scheduled-sync.yml`: 스케줄로 `/internal/sync` 호출
-- 새 주기 작업이 필요하면 Workers 크론이 아니라 `/internal/sync` 패턴(인증 엔드포인트 + GH schedule)을 따른다.
-- GitHub Actions cron은 best-effort라 지연/누락이 있을 수 있다. 그래서 요청 시점 stale 재검증(`handleSundayEvent`, 15분 경과 시 원본 재조회)은 크론이 아니라 온디맨드 경로로 유지한다.
+  - `scheduled-sync.yml`: 스케줄로 러너 동기화 스크립트 실행
+- 새 주기 작업이 필요하면 Workers 크론이나 Worker 인증 엔드포인트가 아니라 러너 스크립트 + wrangler CLI 직접 기록 패턴을 따른다.
+- GitHub Actions cron은 best-effort라 지연/누락이 있을 수 있다. 그래서 요청 시점 stale 재검증(`handleSundayEvent`, 15분 경과 시 원본 재조회)은 크론이 아니라 온디맨드 경로로 유지한다. 이 경로가 런타임에 쓰므로 `NEXON_API_KEY`/`GEMINI_API_KEY`/`VAPID_PRIVATE_KEY`는 Worker 시크릿으로도 유지한다.
 
-## 동기화 엔드포인트
+## 동기화 실행
 
-- `POST /internal/sync`, 헤더 `x-sync-secret: $SYNC_SECRET`. 시크릿 미설정/불일치면 fail-closed 403.
-- 엔드포인트는 순서대로 실행한다: `runScheduledSync`(당일 1회 의미론) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브).
-- `SYNC_SECRET`은 GitHub Repository Secrets에 등록하고, `deploy.yml`의 시크릿 동기화 단계가 Worker secret으로 반영한다. 실제 값은 코드/문서에 기록하지 않는다.
+- Worker에는 동기화 라우트가 없다. 구 `POST /internal/sync` 경로는 404를 반환하며, 전용 시크릿 `SYNC_SECRET`은 폐기·삭제됐다(Cloudflare/GitHub 모두 존재하지 않는다).
+- `scripts/scheduled-sync.mjs`는 `worker/sync.ts` 등의 로직을 재사용해 옛 엔드포인트와 같은 순서를 실행한다: `runScheduledSync`(당일 1회 의미론) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). KV 쓰기는 버퍼링했다가 마지막에 bulk put/delete로 일괄 반영하며, 실패 경로에서도 동기화 상태 기록은 flush한다.
+- 스크립트 실행에 필요한 환경변수: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXON_API_KEY`, `GEMINI_API_KEY`(선택), `VAPID_PRIVATE_KEY`(선택, 푸시 발송 시), `VAPID_PUBLIC_KEY`/`VAPID_SUBJECT`(선택, 없으면 `wrangler.jsonc` vars 폴백). 실제 값은 코드/문서에 기록하지 않는다.
 
 ## 배포
 
@@ -29,4 +29,5 @@
 ## 비밀값
 
 - 코드에 API 키/시크릿을 쓰지 않는다. 운영 비밀값은 GitHub Secrets가 원본이며, 배포 시 Worker secret으로 동기화한다.
+- Worker 시크릿 동기화 대상은 런타임 온디맨드 재검증·푸시 테스트 라우트에 필요한 `NEXON_API_KEY`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`뿐이다. `PUSH_TEST_SECRET`은 Worker에 수동 등록하는 런타임 전용 시크릿이다.
 - 로컬 개발용 값은 `.dev.vars`(gitignore 대상)에만 둔다.

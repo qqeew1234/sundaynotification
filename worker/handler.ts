@@ -1,5 +1,5 @@
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
-import { getArchivedNotice, listArchivedNotices, refreshDueArchivedNotices, saveArchivedNotice } from './archive.ts';
+import { getArchivedNotice, listArchivedNotices, saveArchivedNotice } from './archive.ts';
 import type { InitialPage } from '../src/page-types.ts';
 import {
   buildSundayPushPayload,
@@ -16,8 +16,6 @@ import {
   isCachedSundayEventStale,
   readCachedAiSummary,
   readCachedSundayEvent,
-  runPeriodicRefresh,
-  runScheduledSync,
   syncSundayEventToKv,
   toApiResponse,
 } from './sync.ts';
@@ -37,7 +35,6 @@ export interface WorkerEnv {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   PUSH_TEST_SECRET?: string;
-  SYNC_SECRET?: string;
 }
 
 export type RenderPageFn = (
@@ -443,45 +440,6 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     );
   }
 
-  // GitHub Actions schedule(.github/workflows/scheduled-sync.yml)이 15분마다 호출하는 내부 동기화 트리거.
-  // Workers Cron은 사용하지 않는다 (AGENTS.md 참고). SYNC_SECRET 미설정 시 fail-closed 403.
-  async function handleInternalSync(request: Request, env: WorkerEnv): Promise<Response> {
-    const secret = env.SYNC_SECRET?.trim();
-    const provided = request.headers.get('x-sync-secret')?.trim();
-    if (!secret || !provided || provided !== secret) {
-      return Response.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
-    }
-    const apiKey = env.NEXON_API_KEY?.trim();
-    if (!apiKey) {
-      console.error(JSON.stringify({ message: 'internal_sync_missing_api_key' }));
-      return Response.json(
-        { error: 'NEXON_API_KEY 시크릿이 설정되지 않았습니다.' },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-    const now = new Date();
-    const syncOptions = {
-      vapid: getVapidConfig(env),
-      gemini: getGeminiConfig(env),
-    };
-    // 순차 실행: 당일 1회 동기화가 이미 실행(성공/대기/실패)됐으면
-    // 같은 요청 안에서 periodic이 중복 sync/Gemini 호출을 반복하지 않도록 건너뛴다.
-    const scheduled = await runScheduledSync(env.SUNDAY_KV, apiKey, now, fetch, syncOptions);
-    const periodic =
-      scheduled.action === 'skipped_success' || scheduled.action === 'skipped_exhausted'
-        ? await runPeriodicRefresh(env.SUNDAY_KV, apiKey, now, fetch, syncOptions)
-        : scheduled.action === 'failed'
-          ? ({ action: 'skipped_after_scheduled' } as const)
-          : ({ action: 'skipped_fresh' } as const);
-    await refreshDueArchivedNotices(env.SUNDAY_KV, apiKey, now, fetch);
-    // 한쪽만 성공해도 성공으로 보고하면 스케줄 실패가 GitHub Actions UI에 가려진다.
-    const ok = scheduled.action !== 'failed' && periodic.action !== 'failed';
-    return Response.json(
-      { status: ok ? 'ok' : 'error', scheduled, periodic },
-      { status: ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
-
   async function handleApiRequest(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
     const path = url.pathname;
     const route = API_ROUTES.find((r) => r.path === path);
@@ -554,13 +512,12 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
         withSecurityHeaders(res, { dev: isLocalDevHost(url.hostname) });
 
       try {
+        // 주기 동기화는 GitHub Actions(scripts/scheduled-sync.mjs)가 KV에 직접 기록한다.
+        // Worker에는 동기화 라우트가 없으며, 구 경로 호출은 404로 거부한다.
         if (path === '/internal/sync') {
-          if (request.method !== 'POST') {
-            return applyHeaders(
-              Response.json({ error: 'Method not allowed' }, { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } })
-            );
-          }
-          return applyHeaders(await handleInternalSync(request, env));
+          return applyHeaders(
+            Response.json({ error: 'Not found' }, { status: 404, headers: { 'Cache-Control': 'no-store' } })
+          );
         }
         if (path.startsWith('/api/')) {
           return applyHeaders(await handleApiRequest(request, env, url));

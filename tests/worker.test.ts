@@ -13,9 +13,8 @@ import {
 import type { ArchiveKv, ArchivedSundayEvent } from '../worker/archive.ts';
 import { CSP_POLICY, DEV_CSP_POLICY, isLocalDevHost } from '../worker/security.ts';
 import { applyMeta, applyOgTagsViaRewriter, ogTagsForPage, sundayTitle } from '../worker/seo.ts';
-import { KV_CACHE_KEY, KV_SYNC_STATE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
+import { KV_CACHE_KEY, aiSummaryCacheKey, readCachedSundayEvent } from '../worker/sync.ts';
 import { buildShareText, shareUrlForNotice } from '../src/share.ts';
-import { getKstDateString } from '../worker/nexon.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 import { noticeHash } from '../worker/change.ts';
 import { isIosNonStandaloneDevice } from '../src/ios-install.ts';
@@ -732,134 +731,19 @@ test('GET /api/sunday-event: 오래된 캐시는 넥슨 수정본으로 재검�
   }
 });
 
-test('POST /internal/sync: SYNC_SECRET 없거나 불일치면 403, GET이면 405 (Workers Cron 미사용, GitHub Actions 전용 트리거)', async () => {
+test('POST /internal/sync: 동기화 라우트 제거됨 (GitHub Actions 직접 KV 기록으로 이관, 어떤 요청도 404)', async () => {
   const kv = createMockKv();
-  const noSecretApp = createApp(kv, { NEXON_API_KEY: 'test-key' });
-  const noSecret = await noSecretApp('/internal/sync', { method: 'POST', headers: { 'x-sync-secret': 'anything' } });
-  assert.equal(noSecret.status, 403);
+  const app = createApp(kv, { NEXON_API_KEY: 'test-key' });
 
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
-  const wrong = await app('/internal/sync', { method: 'POST', headers: { 'x-sync-secret': 'wrong' } });
-  assert.equal(wrong.status, 403);
-
-  const getRes = await app('/internal/sync', { method: 'GET', headers: { 'x-sync-secret': 'sync-secret-value' } });
-  assert.equal(getRes.status, 405);
-});
-
-test('POST /internal/sync: 올바른 시크릿이면 동기화를 실행하고 결과를 반환', async () => {
-  const kv = createMockKv();
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url.includes('open.api.nexon.com')) {
-      return Response.json({ event_notice: [] });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  }) as typeof fetch;
-
-  try {
-    const res = await app('/internal/sync', {
-      method: 'POST',
-      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(res.status, 200);
-    const body = (await res.json()) as {
-      status: string;
-      scheduled: { action: string };
-      periodic: { action: string };
-    };
-    assert.equal(body.status, 'ok');
-    assert.equal(body.scheduled.action, 'synced');
-    assert.equal(body.periodic.action, 'skipped_fresh');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('POST /internal/sync: scheduled 실패 시 periodic을 중복 실행하지 않고 502로 노출', async () => {
-  const kv = createMockKv();
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
-
-  let nexonCalls = 0;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url.includes('open.api.nexon.com')) {
-      nexonCalls++;
-      return new Response('err', { status: 500 });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  }) as typeof fetch;
-
-  try {
-    const res = await app('/internal/sync', {
-      method: 'POST',
-      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(res.status, 502);
-    assert.equal(nexonCalls, 1);
-    const body = (await res.json()) as {
-      status: string;
-      scheduled: { action: string };
-      periodic: { action: string };
-    };
-    assert.equal(body.status, 'error');
-    assert.equal(body.scheduled.action, 'failed');
-    assert.equal(body.periodic.action, 'skipped_after_scheduled');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('POST /internal/sync: scheduled가 skipped_success여도 periodic이 실패하면 502로 노출', async () => {
-  const todayKst = getKstDateString(new Date());
-  const kv = createMockKv({
-    [KV_SYNC_STATE_KEY]: {
-      dateKst: todayKst,
-      status: 'success',
-      attempts: 1,
-      lastAttemptAt: new Date().toISOString(),
-      lastSuccessAt: new Date().toISOString(),
-      lastError: null,
-    },
-    [KV_CACHE_KEY]: {
-      fetchedAt: new Date(Date.now() - 3600_000).toISOString(),
-      notice: sampleNotice(1425, '썬데이 메이플'),
-    },
+  const postRes = await app('/internal/sync', {
+    method: 'POST',
+    headers: { 'x-sync-secret': 'anything', 'Content-Type': 'application/json' },
+    body: '{}',
   });
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key', SYNC_SECRET: 'sync-secret-value' });
+  assert.equal(postRes.status, 404);
 
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url.includes('open.api.nexon.com')) {
-      return new Response('err', { status: 500 });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  }) as typeof fetch;
-
-  try {
-    const res = await app('/internal/sync', {
-      method: 'POST',
-      headers: { 'x-sync-secret': 'sync-secret-value', 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(res.status, 502);
-    const body = (await res.json()) as {
-      status: string;
-      scheduled: { action: string };
-      periodic: { action: string };
-    };
-    assert.equal(body.status, 'error');
-    assert.equal(body.scheduled.action, 'skipped_success');
-    assert.equal(body.periodic.action, 'failed');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const getRes = await app('/internal/sync');
+  assert.equal(getRes.status, 404);
 });
 
 test('GET /api/push/vapid-public-key: 키 유무에 따른 200/503', async () => {
@@ -1170,15 +1054,15 @@ test('페이지 경로에 POST: 405', async () => {
   assert.equal(res.headers.get('Allow'), 'GET, HEAD');
 });
 
-test('sync 워크플로: schedule cron이 비정각에 존재하고 내부 동기화 호출 계약을 유지', async () => {
+test('sync 워크플로: schedule cron이 비정각에 존재하고 GitHub Actions 직접 KV 기록 계약을 유지', async () => {
   const yaml = await readFile(new URL('../.github/workflows/scheduled-sync.yml', import.meta.url), 'utf-8');
   const cron = /cron:\s*'([^']+)'/.exec(yaml)?.[1];
   assert.ok(cron, 'schedule cron이 따옴표 포함 한 줄로 존재해야 함');
   const [minute] = cron!.split(' ');
   assert.equal(minute, '7,22,37,52', '정각 부하 회피를 위해 비정각 분이어야 함 (60일 무활동 비활성화 후 cron 변경으로 재활성화)');
   assert.match(yaml, /workflow_dispatch:/);
-  assert.match(yaml, /POST \/internal\/sync|https:\/\/sundaynotification\.yunyun\.page\/internal\/sync/);
-  assert.match(yaml, /x-sync-secret/);
-  assert.match(yaml, /--max-time/);
+  assert.match(yaml, /node scripts\/scheduled-sync\.mjs/);
+  assert.match(yaml, /CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(yaml, /internal\/sync|x-sync-secret|SYNC_SECRET/);
   assert.match(yaml, /concurrency:/);
 });

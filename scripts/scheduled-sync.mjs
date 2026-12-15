@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+// GitHub Actions 스케줄 동기화: 러너에서 넥슨 수집·요약·푸시까지 끝낸 뒤
+// Cloudflare KV(SUNDAY_KV)에 wrangler CLI로 직접 기록한다 (Worker HTTP 경유 없음).
+// 수집 로직은 worker/sync.ts 등을 그대로 재사용해 온디맨드 재검증과 동작을 일치시킨다.
+//
+// 사용법:
+//   node scripts/scheduled-sync.mjs
+// 필요 환경변수: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
+//   NEXON_API_KEY, GEMINI_API_KEY(선택), VAPID_PRIVATE_KEY(선택),
+//   VAPID_PUBLIC_KEY/VAPID_SUBJECT(선택, 없으면 wrangler.jsonc vars 폴백)
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { refreshDueArchivedNotices } from '../worker/archive.ts';
+import { runPeriodicRefresh, runScheduledSync } from '../worker/sync.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const WRANGLER_BIN = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+const BINDING = 'SUNDAY_KV';
+// Cloudflare KV expiration_ttl 최소값(60초) 미만으로 내려가는 TTL은 클램프한다.
+const MIN_EXPIRATION_TTL_SECONDS = 60;
+
+function defaultRunWrangler(args) {
+  const res = spawnSync(process.execPath, [WRANGLER_BIN, ...args], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: process.env,
+  });
+  if (res.error) throw res.error;
+  return { status: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+}
+
+function wranglerDetail(res) {
+  return `${res.stderr || ''}${res.stdout || ''}`.trim().slice(-1500);
+}
+
+// 원격 KV를 읽고 쓰기/삭제는 버퍼링했다가 flush()에서 bulk put/delete로 일괄 반영하는
+// 어댑터. 동기화 도중의 읽기는 버퍼를 먼저 봐 방금 쓴 값을 일관되게 읽는다.
+export function createRemoteKvStore(options = {}) {
+  const runWrangler = options.runWrangler ?? defaultRunWrangler;
+  const binding = options.binding ?? BINDING;
+  const readCache = new Map(); // key -> raw string | null(없음 확인됨)
+  const pendingPuts = new Map(); // key -> { value, expirationTtl? }
+  const pendingDeletes = new Set();
+  const remoteListCache = new Map(); // prefix -> remote key names
+
+  function assertOk(res, args) {
+    if (res.status !== 0) {
+      throw new Error(`wrangler ${args.join(' ')} failed (exit ${res.status}):\n${wranglerDetail(res)}`);
+    }
+  }
+
+  function fetchRemoteRaw(key) {
+    const args = ['kv', 'key', 'get', key, '--binding', binding, '--remote'];
+    const res = runWrangler(args);
+    if (res.status !== 0) {
+      if (/404|not found/i.test(wranglerDetail(res))) return null;
+      assertOk(res, args);
+    }
+    return res.stdout.replace(/\r?\n$/, '');
+  }
+
+  function resolveRaw(key) {
+    if (pendingDeletes.has(key)) return null;
+    const pending = pendingPuts.get(key);
+    if (pending) return pending.value;
+    if (readCache.has(key)) return readCache.get(key);
+    const raw = fetchRemoteRaw(key);
+    readCache.set(key, raw);
+    return raw;
+  }
+
+  function fetchRemoteList(prefix) {
+    const args = ['kv', 'key', 'list', '--binding', binding, '--remote'];
+    if (prefix) args.push('--prefix', prefix);
+    const res = runWrangler(args);
+    assertOk(res, args);
+    const start = res.stdout.indexOf('[');
+    if (start < 0) throw new Error('wrangler kv key list output is not JSON');
+    const entries = JSON.parse(res.stdout.slice(start));
+    return entries
+      .filter((entry) => entry && typeof entry.name === 'string')
+      .map((entry) => entry.name);
+  }
+
+  return {
+    async get(key, type) {
+      const raw = resolveRaw(key);
+      if (raw === null) return null;
+      return type === 'json' ? JSON.parse(raw) : raw;
+    },
+    async put(key, value, putOptions) {
+      pendingPuts.set(key, { value, expirationTtl: putOptions?.expirationTtl });
+      pendingDeletes.delete(key);
+      readCache.set(key, value);
+    },
+    async delete(key) {
+      pendingPuts.delete(key);
+      pendingDeletes.add(key);
+      readCache.set(key, null);
+    },
+    async list(listOptions = {}) {
+      const prefix = listOptions?.prefix ?? '';
+      if (!remoteListCache.has(prefix)) {
+        remoteListCache.set(prefix, fetchRemoteList(prefix));
+      }
+      const merged = new Set(remoteListCache.get(prefix));
+      for (const key of pendingDeletes) merged.delete(key);
+      for (const key of pendingPuts.keys()) {
+        if (key.startsWith(prefix)) merged.add(key);
+      }
+      const keys = [...merged].sort().map((name) => ({ name }));
+      return { keys, list_complete: true };
+    },
+    async flush() {
+      if (pendingPuts.size === 0 && pendingDeletes.size === 0) return;
+      const tmpDir = mkdtempSync(join(tmpdir(), 'sunday-kv-sync-'));
+      try {
+        if (pendingDeletes.size > 0) {
+          const filePath = join(tmpDir, 'delete.json');
+          writeFileSync(filePath, JSON.stringify([...pendingDeletes]));
+          const args = ['kv', 'bulk', 'delete', filePath, '--binding', binding, '--remote', '--force'];
+          assertOk(runWrangler(args), args);
+          pendingDeletes.clear();
+        }
+        if (pendingPuts.size > 0) {
+          const entries = [...pendingPuts.entries()].map(([key, { value, expirationTtl }]) => ({
+            key,
+            value,
+            ...(expirationTtl
+              ? { expiration_ttl: Math.max(MIN_EXPIRATION_TTL_SECONDS, Math.floor(expirationTtl)) }
+              : {}),
+          }));
+          const filePath = join(tmpDir, 'put.json');
+          writeFileSync(filePath, JSON.stringify(entries));
+          const args = ['kv', 'bulk', 'put', filePath, '--binding', binding, '--remote'];
+          assertOk(runWrangler(args), args);
+          pendingPuts.clear();
+        }
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+// /internal/sync 엔드포인트가 수행하던 순서를 그대로 실행한다:
+// 당일 1회 동기화 → (건너뛴 경우에만) 주기 갱신 → 만료 예정 아카이브 갱신.
+export async function runScheduledSyncJob({ kv, apiKey, vapid = null, gemini = null, now = new Date(), fetchImpl = fetch }) {
+  const syncOptions = { vapid, gemini };
+  const scheduled = await runScheduledSync(kv, apiKey, now, fetchImpl, syncOptions);
+  const periodic =
+    scheduled.action === 'skipped_success' || scheduled.action === 'skipped_exhausted'
+      ? await runPeriodicRefresh(kv, apiKey, now, fetchImpl, syncOptions)
+      : scheduled.action === 'failed'
+        ? { action: 'skipped_after_scheduled' }
+        : { action: 'skipped_fresh' };
+  await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl);
+  const ok = scheduled.action !== 'failed' && periodic.action !== 'failed';
+  return { scheduled, periodic, ok };
+}
+
+function readWranglerVars() {
+  try {
+    const parsed = JSON.parse(readFileSync(join(ROOT, 'wrangler.jsonc'), 'utf8'));
+    return parsed.vars && typeof parsed.vars === 'object' ? parsed.vars : {};
+  } catch {
+    return {};
+  }
+}
+
+export function resolveSyncConfig(env = process.env) {
+  const vars = readWranglerVars();
+  const vapidPublicKey = env.VAPID_PUBLIC_KEY?.trim() || vars.VAPID_PUBLIC_KEY;
+  const vapidPrivateKey = env.VAPID_PRIVATE_KEY?.trim();
+  const vapidSubject = env.VAPID_SUBJECT?.trim() || vars.VAPID_SUBJECT;
+  const geminiApiKey = env.GEMINI_API_KEY?.trim();
+  const geminiModel = env.GEMINI_MODEL?.trim();
+  return {
+    apiKey: env.NEXON_API_KEY?.trim() ?? '',
+    vapid:
+      vapidPublicKey && vapidPrivateKey && vapidSubject
+        ? { publicKey: vapidPublicKey, privateKey: vapidPrivateKey, subject: vapidSubject }
+        : null,
+    gemini: geminiApiKey ? { apiKey: geminiApiKey, ...(geminiModel ? { model: geminiModel } : {}) } : null,
+  };
+}
+
+async function main() {
+  const { apiKey, vapid, gemini } = resolveSyncConfig();
+  if (!apiKey) {
+    console.error(JSON.stringify({ message: 'scheduled_sync_missing_api_key' }));
+    process.exit(1);
+  }
+  const kv = createRemoteKvStore();
+  let result;
+  try {
+    result = await runScheduledSyncJob({ kv, apiKey, vapid, gemini });
+  } finally {
+    // 실패 경로에서도 동기화 상태/캐시 기록은 반영해 다음 실행의 재시도 판정을 유지한다.
+    await kv.flush();
+  }
+  console.log(JSON.stringify({ status: result.ok ? 'ok' : 'error', scheduled: result.scheduled, periodic: result.periodic }));
+  if (!result.ok) process.exit(1);
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
