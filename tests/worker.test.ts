@@ -603,7 +603,7 @@ test('플로팅 허브 스크립트 없음: index.html nav.js 제거 + CSP에 yu
 test('헤더 브랜드 락업: 윤윤 허브 링크 + 서비스 로고/명칭 홈 링크 + 투명 배경 허브 로고 참조', async () => {
   const header = await readFile(new URL('../src/components/Header.tsx', import.meta.url), 'utf8');
   assert.match(header, /href="https:\/\/yunyun\.page"[^>]*aria-label="윤윤 서비스 허브로 이동"/);
-  assert.match(header, /src="https:\/\/yunyun\.page\/logo-mark\.svg"/);
+  assert.match(header, /src="https:\/\/yunyun\.page\/logo-mark\.svg\?v=sky"/);
   assert.ok(!header.includes('https://yunyun.page/favicon.svg'));
   // 서비스 로고와 서비스명은 하나의 홈 링크로 묶고, 구분자는 CSS 수직선으로 둔다
   assert.match(header, /<a className="brand-link" href="\/"/);
