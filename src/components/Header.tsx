@@ -100,7 +100,7 @@ export function Header({
             draggable={false}
           >
             <img
-              src={isDark ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
+              src="https://yunyun.page/logo-mark.svg"
               alt=""
               width={28}
               height={28}
