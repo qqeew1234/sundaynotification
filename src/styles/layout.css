@@ -489,6 +489,12 @@
   letter-spacing: 0;
 }
 
+.specialist-badge.is-ended {
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border-subtle);
+  color: var(--color-text-subtle);
+}
+
 .event-period {
   display: inline-flex;
   align-items: center;
@@ -590,22 +596,21 @@
   border: 0;
 }
 
-@media (min-width: 768px) {
-  .app-container {
-    padding: 20px 24px 0;
-  }
-}
-
 .app-container {
   width: 100%;
   max-width: 920px;
   margin: 0 auto;
-  padding: 16px 16px 0;
-  padding-top: 22px;
+  padding: 22px 16px 0;
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+@media (min-width: 768px) {
+  .app-container {
+    padding: 22px 24px 0;
+  }
 }
 
 /* 헤더를 감싸는 래퍼 (상단 고정) — 좌우 패딩 없음: 컨테이너 안쪽 폭을 그대로 써서 본문 카드와 양끝 정렬 */
@@ -684,6 +689,9 @@
 }
 
 .site-nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 8px 16px;
   border-radius: 10px;
   line-height: 1.25;
@@ -889,12 +897,27 @@ body::before {
   border-top: 1px solid var(--glass-border-subtle);
   padding-top: 20px;
   font-size: 12px;
-  color: var(--color-text-hint);
+  color: var(--color-text-subtle);
 }
 
 .footer-source {
   margin: 0;
-  opacity: 0.75;
+  opacity: 0.9;
+}
+
+:root[data-theme="dark"] .footer-bar {
+  border-top: 0;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-bg-strong) 80%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--color-text-default);
+}
+
+:root[data-theme="dark"] .footer-source {
+  opacity: 0.92;
 }
 
 .footer-status {
@@ -1078,6 +1101,23 @@ body::before {
   color: var(--brand-primary);
 }
 
+:root[data-theme="dark"] .source-note {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-bg-strong) 80%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--color-text-default);
+}
+
+:root[data-theme="dark"] .source-note a {
+  color: #ffd6dc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 @media (max-width: 720px) {
   .header-top-row {
     flex-wrap: wrap;
@@ -1090,7 +1130,8 @@ body::before {
   }
 
   .site-nav a {
-    padding: 6px 12px;
+    min-height: 44px;
+    padding: 8px 12px;
     font-size: 13px;
   }
 
@@ -1107,6 +1148,10 @@ body::before {
     padding: 14px 18px 0;
   }
 
+  .app-footer {
+    padding-inline: 18px;
+  }
+
   .glass-header.pill-navbar {
     padding: 8px 10px 8px 14px;
   }
@@ -1115,13 +1160,9 @@ body::before {
     width: 44px;
     min-height: 44px;
   }
-
-  .event-head .event-actions {
-    margin-left: 0;
-  }
 }
 
-/* 모바일 메타 바 1줄 압축 + 상단 세그먼트 탭 50:50 */
+/* 모바일·태블릿 메타 바 정렬 + 상단 세그먼트 탭 50:50 */
 @media (max-width: 767px) {
   .event-head {
     flex-wrap: nowrap;
@@ -1143,16 +1184,6 @@ body::before {
     font-size: 13px;
   }
 
-  .event-period-full,
-  .event-action-label-full {
-    display: none;
-  }
-
-  .event-period-short,
-  .event-action-label-short {
-    display: inline;
-  }
-
   .event-head .event-actions {
     margin-left: auto;
     flex: none;
@@ -1160,21 +1191,15 @@ body::before {
   }
 
   .event-actions .glass-btn-primary {
-    min-height: 36px;
-    padding: 6px 12px;
+    min-height: 44px;
+    padding: 8px 14px;
     white-space: nowrap;
   }
 
   .event-actions .glass-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-    padding: 0;
+    min-height: 44px;
+    padding: 8px 14px;
     justify-content: center;
-  }
-
-  .share-label {
-    display: none;
   }
 
   .site-nav {
@@ -1184,5 +1209,36 @@ body::before {
   .site-nav a {
     flex: 1;
     text-align: center;
+  }
+}
+
+/* 좁은 모바일에서 날짜·버튼 라벨 압축 및 44px 터치 타깃 유지 */
+@media (max-width: 600px) {
+  .event-period-full,
+  .event-action-label-full,
+  .share-label {
+    display: none;
+  }
+
+  .event-period-short,
+  .event-action-label-short {
+    display: inline;
+  }
+
+  .event-actions .glass-btn-primary {
+    padding: 8px 12px;
+  }
+
+  .event-actions .glass-btn {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 359px) {
+  .event-head {
+    flex-wrap: wrap;
   }
 }

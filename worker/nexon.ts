@@ -124,7 +124,7 @@ export function sanitizeNoticeHtml(html: string): string {
       ''
     )
     .replace(
-      /<\/?(script|style|iframe|object|embed|form|svg|math|template|noscript|applet|base|meta|link|input|button|textarea|select)\b[^>]*>/gi,
+      /<\/?(script|style|iframe|object|embed|form|svg|math|template|noscript|applet|base|meta|link|input|button|textarea|select|html|head|body)\b[^>]*>/gi,
       ''
     )
     .replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')

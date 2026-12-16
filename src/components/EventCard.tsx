@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { parseYmd } from '../../worker/date-format.ts';
 import type { SundayEventNotice } from '../../worker/nexon.ts';
@@ -5,6 +6,7 @@ import { ExternalLinkIcon, ShareIcon } from './icons.tsx';
 
 interface EventCardProps {
   notice: SundayEventNotice;
+  archived?: boolean;
   onShare: (notice: SundayEventNotice) => void;
 }
 
@@ -38,17 +40,53 @@ function isSafeHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\//i.test(rawUrl.trim());
 }
 
-export function EventCard({ notice, onShare }: EventCardProps) {
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function ensureImageAlt(html: string, fallbackAlt: string): string {
+  const safeAlt = escapeAttr(fallbackAlt);
+  return html.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+    if (/\balt\s*=\s*(?:"[^"]+"|'[^']+'|[^\s"'=<>`]+)/i.test(attrs)) {
+      return match;
+    }
+    if (/\balt\s*=\s*(?:""|'')/i.test(attrs)) {
+      return `<img${attrs.replace(/\balt\s*=\s*(?:""|'')/i, `alt="${safeAlt}"`)}>`;
+    }
+    return `<img${attrs} alt="${safeAlt}">`;
+  });
+}
+
+function prepareNoticeHtml(html: string, fallbackAlt: string): string {
+  const withoutDocumentWrappers = html.replace(/<\/?(?:html|head|body)\b[^>]*>/gi, '');
+  return ensureImageAlt(withoutDocumentWrappers, fallbackAlt);
+}
+
+export function EventCard({ notice, archived = false, onShare }: EventCardProps) {
   const safeUrl = isSafeHttpUrl(notice.url) ? notice.url : '';
-  const sanitizedContents = typeof window === 'undefined'
-    ? notice.contentsHtml
-    : DOMPurify.sanitize(notice.contentsHtml, { USE_PROFILES: { html: true } });
+  const fallbackAlt = notice.summary?.trim() || notice.title || '썬데이 메이플 이벤트 안내 이미지';
+  const initialHtml = prepareNoticeHtml(notice.contentsHtml, fallbackAlt);
+  const [sanitizedContents, setSanitizedContents] = useState(initialHtml);
+
+  useEffect(() => {
+    const clean = DOMPurify.sanitize(initialHtml, {
+      USE_PROFILES: { html: true },
+      ADD_ATTR: ['fetchpriority'],
+    });
+    setSanitizedContents(clean);
+  }, [initialHtml]);
 
   return (
     <article className="event-panel glass-card">
       <div className="event-head">
         <div className="event-badges">
-          <span className="specialist-badge">진행 중</span>
+          <span className={`specialist-badge${archived ? ' is-ended' : ''}`}>
+            {archived ? '종료됨' : '진행 중'}
+          </span>
           <span className="event-period">
             <span className="event-period-full">{formatEventPeriod(notice.startAt, notice.endAt)}</span>
             <span className="event-period-short">{formatShortEventPeriod(notice.startAt, notice.endAt)}</span>
@@ -69,7 +107,7 @@ export function EventCard({ notice, onShare }: EventCardProps) {
               <span className="event-action-label-short">공지</span>
             </a>
           )}
-          <button type="button" className="glass-btn" onClick={() => onShare(notice)}>
+          <button type="button" className="glass-btn" aria-label="공유하기" onClick={() => onShare(notice)}>
             <ShareIcon size={16} />
             <span className="share-label">공유하기</span>
           </button>

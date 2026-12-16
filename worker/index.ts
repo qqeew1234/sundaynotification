@@ -31,11 +31,15 @@ function withMeta(html: string, page: InitialPage): string {
   const initialJson = JSON.stringify(page).replace(/</g, '\\u003c').replace(/&/g, '\\u0026');
   output = output.replace(
     '<div id="root"></div>',
-    `<div id="root" data-server-rendered="true">${renderToString(
-      createElement(App as FunctionComponent<AppProps>, { initialPage: page })
-    )}</div>`
+    () =>
+      `<div id="root" data-server-rendered="true">${renderToString(
+        createElement(App as FunctionComponent<AppProps>, { initialPage: page })
+      )}</div>`
   );
-  return output.replace('</body>', `${renderSeoData(page, meta.canonical)}<script type="application/json" id="initial-page">${initialJson}</script></body>`);
+  const injectedScripts = `${renderSeoData(page, meta.canonical)}<script type="application/json" id="initial-page">${initialJson}</script>`;
+  const lastBodyClose = output.lastIndexOf('</body>');
+  if (lastBodyClose < 0) return `${output}${injectedScripts}`;
+  return `${output.slice(0, lastBodyClose)}${injectedScripts}${output.slice(lastBodyClose)}`;
 }
 
 async function renderPage(

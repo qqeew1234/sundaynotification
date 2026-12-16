@@ -112,7 +112,7 @@ export default function App({ initialPage }: AppProps = {}) {
                 <a href={`/events/${event.noticeId}`}>
                   <span className="archive-period">{event.startAt} — {event.endAt}</span>
                   <h2>{event.title}</h2>
-                  <span className="archive-link-label">이벤트 내용 보기 <span aria-hidden="true">↗</span></span>
+                  <span className="archive-link-label">이벤트 내용 보기 <span aria-hidden="true">→</span></span>
                 </a>
               </li>
             ))}
@@ -127,6 +127,7 @@ export default function App({ initialPage }: AppProps = {}) {
       <>
         <EventCard
           notice={initialPage.event}
+          archived
           onShare={(notice) => void shareLink(notice)}
         />
         <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
@@ -138,7 +139,7 @@ export default function App({ initialPage }: AppProps = {}) {
         <p className="eyebrow">404 · NOT FOUND</p>
         <h1 className="section-title">이벤트를 찾을 수 없습니다.</h1>
         <p className="section-lead">주소가 잘못되었거나 더 이상 제공되지 않는 이벤트입니다.</p>
-        <a className="text-link" href="/events">지난 썬데이로 이동 <span aria-hidden="true">↗</span></a>
+        <a className="text-link" href="/events">지난 썬데이로 이동 <span aria-hidden="true">→</span></a>
       </section>
     );
   } else if (state.kind === 'loading') {
@@ -180,7 +181,7 @@ export default function App({ initialPage }: AppProps = {}) {
       body = (
         <EmptyState
           title="진행 중인 썬데이 메이플 이벤트가 없습니다."
-          description="매주 금요일 오전 10시에 발표 됩니다"
+          description="매주 금요일 오전 10시에 발표됩니다."
         />
       );
     }

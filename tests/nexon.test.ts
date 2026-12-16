@@ -269,6 +269,9 @@ test('강화된 HTML sanitize', () => {
   assert.ok(out2.includes('style="color: red"'));
   assert.ok(!out2.includes('ping='));
   assert.ok(out2.includes('href="https://ok.test"'));
+
+  const out3 = sanitizeNoticeHtml('<html><head></head><body><div>본문</div></body></html>');
+  assert.equal(out3, '<div>본문</div>');
 });
 
 test('본문 이미지 로딩 정책: 첫 이미지 fetchpriority, 이후 lazy + decoding', () => {
