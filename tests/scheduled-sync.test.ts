@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 // @ts-expect-error 타입 선언이 없는 .mjs 스크립트를 그대로 임포트한다
-import { createRemoteKvStore, runScheduledSyncJob } from '../scripts/scheduled-sync.mjs';
+import { createRemoteKvStore, isRetryableWranglerError, runScheduledSyncJob } from '../scripts/scheduled-sync.mjs';
 import { KV_CACHE_KEY, KV_SYNC_STATE_KEY } from '../worker/sync.ts';
 import { getKstDateString } from '../worker/nexon.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
@@ -161,6 +161,124 @@ test('createRemoteKvStore.flush: bulk put/delete 일괄 반영, TTL 60초 클램
   const callCount = fake.calls.length;
   await kv.flush();
   assert.equal(fake.calls.length, callCount);
+});
+
+test('isRetryableWranglerError: 일시 오류만 재시도 대상으로 판정', () => {
+  for (const retryable of [
+    '503 Service Unavailable',
+    '429 Too Many Requests',
+    'Cloudflare API error 522',
+    'connect ETIMEDOUT 104.16.0.1:443',
+    'read ECONNRESET',
+    'TypeError: fetch failed',
+  ]) {
+    assert.equal(isRetryableWranglerError(retryable), true, retryable);
+  }
+  for (const nonRetryable of [
+    'Authentication error [code: 10000]',
+    '404 Not Found',
+    'Unknown argument: --foo',
+    '',
+  ]) {
+    assert.equal(isRetryableWranglerError(nonRetryable), false, nonRetryable);
+  }
+});
+
+test('createRemoteKvStore: 일시 오류(503/ECONNRESET)는 지수 백오프로 재시도해 복구한다', async () => {
+  const fake = createFakeWrangler({
+    'sunday:event:v1': JSON.stringify({ fetchedAt: '2026-05-25T00:00:00.000Z', notice: null }),
+  });
+  let getFailures = 2;
+  let putFailures = 2;
+  const delays: number[] = [];
+
+  const kv = createRemoteKvStore({
+    maxAttempts: 3,
+    retryDelayMs: 10,
+    sleep: async (ms: number) => {
+      delays.push(ms);
+    },
+    runWrangler(args: string[]) {
+      if (args[1] === 'key' && args[2] === 'get' && getFailures > 0) {
+        getFailures--;
+        return { status: 1, stdout: '', stderr: '503 Service Unavailable' };
+      }
+      if (args[1] === 'bulk' && args[2] === 'put' && putFailures > 0) {
+        putFailures--;
+        return { status: 1, stdout: '', stderr: 'read ECONNRESET' };
+      }
+      return fake.runWrangler(args);
+    },
+  });
+
+  const fetched = await kv.get('sunday:event:v1', 'json');
+  assert.deepEqual(fetched, { fetchedAt: '2026-05-25T00:00:00.000Z', notice: null });
+  assert.deepEqual(delays, [10, 20]);
+
+  delays.length = 0;
+  await kv.put('sunday:sync-state:v1', '{"status":"success"}', { expirationTtl: 3600 });
+  await kv.flush();
+  assert.deepEqual(delays, [10, 20]);
+  assert.equal(fake.remote.get('sunday:sync-state:v1'), '{"status":"success"}');
+});
+
+test('createRemoteKvStore: 인증 오류 등 비재시도 오류와 404는 재시도하지 않는다', async () => {
+  let authCalls = 0;
+  const authDelays: number[] = [];
+  const authKv = createRemoteKvStore({
+    maxAttempts: 3,
+    retryDelayMs: 10,
+    sleep: async (ms: number) => {
+      authDelays.push(ms);
+    },
+    runWrangler() {
+      authCalls++;
+      return { status: 1, stdout: '', stderr: 'Authentication error [code: 10000]' };
+    },
+  });
+
+  await authKv.put('sunday:event:v1', '{"x":1}');
+  await assert.rejects(() => authKv.flush(), /Authentication error \[code: 10000\]/);
+  assert.equal(authCalls, 1);
+  assert.deepEqual(authDelays, []);
+
+  let getCalls = 0;
+  const notFoundDelays: number[] = [];
+  const notFoundKv = createRemoteKvStore({
+    maxAttempts: 3,
+    retryDelayMs: 10,
+    sleep: async (ms: number) => {
+      notFoundDelays.push(ms);
+    },
+    runWrangler() {
+      getCalls++;
+      return { status: 1, stdout: '', stderr: '404 Not Found' };
+    },
+  });
+
+  assert.equal(await notFoundKv.get('sunday:missing:v1', 'json'), null);
+  assert.equal(getCalls, 1);
+  assert.deepEqual(notFoundDelays, []);
+});
+
+test('createRemoteKvStore: 최대 재시도 소진 시 백오프 후 예외를 던진다', async () => {
+  let attempts = 0;
+  const delays: number[] = [];
+  const kv = createRemoteKvStore({
+    maxAttempts: 3,
+    retryDelayMs: 10,
+    sleep: async (ms: number) => {
+      delays.push(ms);
+    },
+    runWrangler() {
+      attempts++;
+      return { status: 1, stdout: '', stderr: '502 Bad Gateway' };
+    },
+  });
+
+  await assert.rejects(() => kv.list({ prefix: 'sunday:' }), /502 Bad Gateway/);
+  assert.equal(attempts, 3);
+  assert.deepEqual(delays, [10, 20]);
 });
 
 // 2026-05-25(월) KST. 금요일 대기 분기가 타지 않는 날짜를 고정한다.

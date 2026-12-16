@@ -21,6 +21,14 @@ const WRANGLER_BIN = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'
 const BINDING = 'SUNDAY_KV';
 // Cloudflare KV expiration_ttl 최소값(60초) 미만으로 내려가는 TTL은 클램프한다.
 const MIN_EXPIRATION_TTL_SECONDS = 60;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_DELAY_MS = 1000;
+const RETRYABLE_WRANGLER_ERROR_RE =
+  /\b(429|500|502|503|504|520|521|522|523|524|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EPIPE|UND_ERR_[A-Z_]+)\b|rate limit|too many requests|internal server error|bad gateway|service unavailable|gateway timeout|temporarily unavailable|overloaded|socket hang up|fetch failed|network|timeout|timed out/i;
+
+export function isRetryableWranglerError(detail) {
+  return Boolean(detail && RETRYABLE_WRANGLER_ERROR_RE.test(detail));
+}
 
 function defaultRunWrangler(args) {
   const res = spawnSync(process.execPath, [WRANGLER_BIN, ...args], {
@@ -42,42 +50,59 @@ function wranglerDetail(res) {
 export function createRemoteKvStore(options = {}) {
   const runWrangler = options.runWrangler ?? defaultRunWrangler;
   const binding = options.binding ?? BINDING;
+  const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const readCache = new Map(); // key -> raw string | null(없음 확인됨)
   const pendingPuts = new Map(); // key -> { value, expirationTtl? }
   const pendingDeletes = new Set();
   const remoteListCache = new Map(); // prefix -> remote key names
 
-  function assertOk(res, args) {
-    if (res.status !== 0) {
-      throw new Error(`wrangler ${args.join(' ')} failed (exit ${res.status}):\n${wranglerDetail(res)}`);
+  async function invokeWrangler(args, { allowNotFound = false } = {}) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = runWrangler(args);
+      if (res.status === 0) return res;
+      const detail = wranglerDetail(res);
+      if (allowNotFound && /404|not found/i.test(detail)) return null;
+      if (isRetryableWranglerError(detail) && attempt < maxAttempts) {
+        const delayMs = retryDelayMs * 2 ** (attempt - 1);
+        console.warn(
+          JSON.stringify({
+            message: 'wrangler_kv_retry',
+            command: args.slice(0, 3).join(' '),
+            attempt,
+            maxAttempts,
+            delayMs,
+          })
+        );
+        await sleep(delayMs);
+        continue;
+      }
+      throw new Error(`wrangler ${args.join(' ')} failed (exit ${res.status}):\n${detail}`);
     }
   }
 
-  function fetchRemoteRaw(key) {
+  async function fetchRemoteRaw(key) {
     const args = ['kv', 'key', 'get', key, '--binding', binding, '--remote'];
-    const res = runWrangler(args);
-    if (res.status !== 0) {
-      if (/404|not found/i.test(wranglerDetail(res))) return null;
-      assertOk(res, args);
-    }
+    const res = await invokeWrangler(args, { allowNotFound: true });
+    if (res === null) return null;
     return res.stdout.replace(/\r?\n$/, '');
   }
 
-  function resolveRaw(key) {
+  async function resolveRaw(key) {
     if (pendingDeletes.has(key)) return null;
     const pending = pendingPuts.get(key);
     if (pending) return pending.value;
     if (readCache.has(key)) return readCache.get(key);
-    const raw = fetchRemoteRaw(key);
+    const raw = await fetchRemoteRaw(key);
     readCache.set(key, raw);
     return raw;
   }
 
-  function fetchRemoteList(prefix) {
+  async function fetchRemoteList(prefix) {
     const args = ['kv', 'key', 'list', '--binding', binding, '--remote'];
     if (prefix) args.push('--prefix', prefix);
-    const res = runWrangler(args);
-    assertOk(res, args);
+    const res = await invokeWrangler(args);
     const start = res.stdout.indexOf('[');
     if (start < 0) throw new Error('wrangler kv key list output is not JSON');
     const entries = JSON.parse(res.stdout.slice(start));
@@ -88,7 +113,7 @@ export function createRemoteKvStore(options = {}) {
 
   return {
     async get(key, type) {
-      const raw = resolveRaw(key);
+      const raw = await resolveRaw(key);
       if (raw === null) return null;
       return type === 'json' ? JSON.parse(raw) : raw;
     },
@@ -105,7 +130,7 @@ export function createRemoteKvStore(options = {}) {
     async list(listOptions = {}) {
       const prefix = listOptions?.prefix ?? '';
       if (!remoteListCache.has(prefix)) {
-        remoteListCache.set(prefix, fetchRemoteList(prefix));
+        remoteListCache.set(prefix, await fetchRemoteList(prefix));
       }
       const merged = new Set(remoteListCache.get(prefix));
       for (const key of pendingDeletes) merged.delete(key);
@@ -123,7 +148,7 @@ export function createRemoteKvStore(options = {}) {
           const filePath = join(tmpDir, 'delete.json');
           writeFileSync(filePath, JSON.stringify([...pendingDeletes]));
           const args = ['kv', 'bulk', 'delete', filePath, '--binding', binding, '--remote', '--force'];
-          assertOk(runWrangler(args), args);
+          await invokeWrangler(args);
           pendingDeletes.clear();
         }
         if (pendingPuts.size > 0) {
@@ -137,7 +162,7 @@ export function createRemoteKvStore(options = {}) {
           const filePath = join(tmpDir, 'put.json');
           writeFileSync(filePath, JSON.stringify(entries));
           const args = ['kv', 'bulk', 'put', filePath, '--binding', binding, '--remote'];
-          assertOk(runWrangler(args), args);
+          await invokeWrangler(args);
           pendingPuts.clear();
         }
       } finally {
