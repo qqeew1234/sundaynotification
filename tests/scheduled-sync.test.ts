@@ -336,7 +336,8 @@ test('runScheduledSyncJob: scheduled가 skipped_success여도 periodic이 실패
     },
     [KV_CACHE_KEY]: {
       fetchedAt: new Date(JOB_NOW.getTime() - 3600_000).toISOString(),
-      notice: sampleNotice(1425),
+      // 이벤트가 끝난 공지여야 주기 갱신(periodic)이 실행된다 (진행 중이면 갱신 중단).
+      notice: { ...sampleNotice(1425), dateEventEnd: '2020-01-01T23:59:00+09:00' },
     },
   });
   const fetchImpl = (async (input: string | URL | Request) => {
@@ -351,4 +352,223 @@ test('runScheduledSyncJob: scheduled가 skipped_success여도 periodic이 실패
   assert.equal(result.ok, false);
   assert.equal(result.scheduled.action, 'skipped_success');
   assert.equal(result.periodic.action, 'failed');
+});
+
+// 넥슨 목록/상세/웹/제미니 응답을 상황별로 흉내 내는 fetch 스텁.
+function nexonFetchMock(handlers: {
+  list?: () => Response | Promise<Response>;
+  detail?: () => Response | Promise<Response>;
+  web?: () => Response | Promise<Response>;
+  gemini?: () => Promise<Response>;
+}): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) return handlers.detail ? handlers.detail() : Response.json({});
+      return handlers.list ? handlers.list() : Response.json({ event_notice: [] });
+    }
+    if (url.includes('maplestory.nexon.com')) {
+      return handlers.web ? handlers.web() : new Response('<html></html>', { status: 200 });
+    }
+    if (url.includes('generativelanguage.googleapis.com')) {
+      if (!handlers.gemini) throw new Error(`unexpected gemini fetch: ${url}`);
+      return handlers.gemini();
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+}
+
+const SUNDAY_NOTICE_API = {
+  event_notice: [
+    {
+      title: '[썬데이 메이플] 테스트',
+      url: 'https://maplestory.nexon.com/News/Event/1425',
+      thumbnail_url: 'https://cdn.example.com/sunday.png',
+      notice_id: 1425,
+      date: '2026-05-25T01:00:00+09:00',
+      date_event_start: '2026-05-24T10:00:00+09:00',
+      date_event_end: '2099-01-01T23:59:00+09:00',
+    },
+  ],
+};
+
+const SUNDAY_DETAIL_API = {
+  title: '[썬데이 메이플] 테스트',
+  contents: '<p>공지 내용</p><img src="https://cdn.example.com/sunday.png">',
+  date: '2026-05-25T01:00:00+09:00',
+};
+
+test('runScheduledSyncJob: 넥슨 조회가 실패해도 1분 간격 재시도로 공지를 받아온다', async () => {
+  const kv = createMockKv();
+  let listCalls = 0;
+  const fetchImpl = nexonFetchMock({
+    list: () => {
+      listCalls++;
+      return listCalls < 3 ? new Response('err', { status: 503 }) : Response.json(SUNDAY_NOTICE_API);
+    },
+    detail: () => Response.json(SUNDAY_DETAIL_API),
+  });
+
+  const result = await runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    now: JOB_NOW,
+    fetchImpl,
+    retry: { attempts: 3, delayMs: 0 },
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.scheduled.action, 'synced');
+  assert.equal(listCalls, 3);
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as { notice?: SundayEventNotice } | null;
+  assert.equal(cached?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
+});
+
+test('runScheduledSyncJob: 공지가 없으면 3회까지만 시도하고 마지막 결과를 유지한다', async () => {
+  const kv = createMockKv();
+  let listCalls = 0;
+  const fetchImpl = nexonFetchMock({
+    list: () => {
+      listCalls++;
+      return Response.json({ event_notice: [] });
+    },
+  });
+
+  const result = await runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    now: JOB_NOW,
+    fetchImpl,
+    retry: { attempts: 3, delayMs: 0 },
+  });
+
+  assert.equal(listCalls, 3);
+  assert.equal(result.ok, true);
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as { notice?: unknown } | null;
+  assert.equal(cached?.notice, null);
+});
+
+test('runScheduledSyncJob: 이번 주 공지를 받아왔으면 일요일 종료 전까지 넥슨 조회를 멈춘다', async () => {
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: {
+      fetchedAt: new Date(JOB_NOW.getTime() - 3600_000).toISOString(),
+      notice: sampleNotice(1425),
+    },
+    [KV_SYNC_STATE_KEY]: {
+      dateKst: getKstDateString(JOB_NOW),
+      status: 'success',
+      attempts: 2,
+      lastAttemptAt: JOB_NOW.toISOString(),
+      lastSuccessAt: JOB_NOW.toISOString(),
+      lastError: null,
+    },
+  });
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls++;
+    throw new Error('공지가 진행 중이면 조회하면 안 됨');
+  }) as typeof fetch;
+
+  const result = await runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    now: JOB_NOW,
+    fetchImpl,
+    retry: { attempts: 3, delayMs: 0 },
+  });
+
+  assert.equal(calls, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.scheduled.action, 'skipped_active_notice');
+  assert.equal(result.scheduled.attempts, 2);
+  assert.equal(result.periodic.action, 'skipped_active_notice');
+});
+
+test('runScheduledSyncJob: 공지가 끝난 뒤에는 다시 넥슨 조회를 재개한다', async () => {
+  const endedNotice = { ...sampleNotice(1424), dateEventEnd: '2020-01-01T23:59:00+09:00' };
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt: '2020-01-01T00:00:00.000Z', notice: endedNotice },
+  });
+  let listCalls = 0;
+  const fetchImpl = nexonFetchMock({
+    list: () => {
+      listCalls++;
+      return Response.json({ event_notice: [] });
+    },
+  });
+
+  const result = await runScheduledSyncJob({ kv, apiKey: 'test-key', now: JOB_NOW, fetchImpl });
+  assert.equal(listCalls, 1);
+  assert.equal(result.scheduled.action, 'synced');
+});
+
+test('runScheduledSyncJob: 요약이 진행 중이어도 사진 정보는 먼저 KV에 기록된다', async () => {
+  const kv = createMockKv();
+  let resolveGemini: ((res: Response) => void) | null = null;
+  const fetchImpl = nexonFetchMock({
+    list: () => Response.json(SUNDAY_NOTICE_API),
+    detail: () => Response.json(SUNDAY_DETAIL_API),
+    gemini: () =>
+      new Promise<Response>((resolve) => {
+        resolveGemini = resolve;
+      }),
+  });
+
+  const jobPromise = runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    gemini: { apiKey: 'gemini-key' },
+    now: JOB_NOW,
+    fetchImpl,
+  });
+
+  // 요약 응답이 오기 전(대기 중)에도 공지/사진 정보는 기록되어 있어야 한다.
+  for (let i = 0; i < 10 && !kv.map.has(KV_CACHE_KEY); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const during = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as
+    | { notice?: SundayEventNotice; summaryPendingSince?: string }
+    | null;
+  assert.equal(during?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
+  assert.ok(during?.summaryPendingSince, '요약이 끝나기 전에는 보류 표시가 있어야 함');
+
+  for (let i = 0; i < 10 && !resolveGemini; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const resolve = resolveGemini as ((res: Response) => void) | null;
+  assert.ok(resolve, '요약 요청이 시작되어야 함');
+  resolve(
+    Response.json({ output_text: JSON.stringify({ summary: '핵심 요약', highlights: ['보상'] }) })
+  );
+
+  const result = await jobPromise;
+  assert.equal(result.ok, true);
+  const after = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as
+    | { summaryPendingSince?: string }
+    | null;
+  assert.equal(after?.summaryPendingSince, undefined);
+});
+
+test('runScheduledSyncJob: 요약이 실패해도 사진 정보는 남고 다음 갱신을 위해 보류 표시를 유지한다', async () => {
+  const kv = createMockKv();
+  const fetchImpl = nexonFetchMock({
+    list: () => Response.json(SUNDAY_NOTICE_API),
+    detail: () => Response.json(SUNDAY_DETAIL_API),
+    gemini: async () => new Response('err', { status: 500 }),
+  });
+
+  const result = await runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    gemini: { apiKey: 'gemini-key' },
+    now: JOB_NOW,
+    fetchImpl,
+  });
+
+  assert.equal(result.ok, true);
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as
+    | { notice?: SundayEventNotice; summaryPendingSince?: string }
+    | null;
+  assert.equal(cached?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
+  assert.ok(cached?.summaryPendingSince);
 });

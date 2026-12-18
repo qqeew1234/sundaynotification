@@ -22,9 +22,28 @@ export const KV_SYNC_STATE_KEY = 'sunday:sync-state:v1';
 export const AI_SUMMARY_PREFIX = 'sunday:ai-summary:v1:';
 export const AI_SUMMARY_TTL_SECONDS = 60 * 60 * 24 * 30;
 export const KV_TTL_SECONDS = 60 * 60 * 24 * 14;
-export const MAX_ATTEMPTS_PER_DAY = 4; // 평일(토~목) 10:00 KST 1회 + 1분 간격 3회 재시도
+export const MAX_ATTEMPTS_PER_DAY = 4; // 한국 시각 09~12시 정각 실행 중 최대 4회(일 1회 성공 후 생략)
 // 캐시 fetchedAt이 이 시간보다 오래되면 넥슨 원본을 다시 조회해 수정본을 반영한다.
 export const NOTICE_REVALIDATE_MS = 15 * 60 * 1000;
+
+export interface FetchRetryOptions {
+  attempts: number;
+  delayMs: number;
+}
+
+// 스케줄 러너 기본값: 공지를 받아올 때까지 1분 간격으로 최대 3회 시도한다.
+export const DEFAULT_NOTICE_FETCH_RETRY: FetchRetryOptions = { attempts: 3, delayMs: 60_000 };
+
+// 이번 주 공지를 이미 받아왔으면 일요일(이벤트 종료)까지 원본 갱신을 멈춘다.
+// AI 요약 보류 중일 때는 예외로 두어 요약 확보 재시도는 계속한다.
+export function isNoticeEventActive(
+  notice: SundayEventNotice | null | undefined,
+  now: Date
+): boolean {
+  if (!notice?.dateEventEnd) return false;
+  const endMs = Date.parse(notice.dateEventEnd);
+  return Number.isFinite(endMs) && endMs > now.getTime();
+}
 
 export interface CachedAiSummary {
   noticeId: number;
@@ -69,13 +88,16 @@ export type ScheduledSyncResult =
   | { action: 'waiting_notice'; attempts: number }
   | { action: 'failed'; attempts: number }
   | { action: 'skipped_success'; attempts: number }
-  | { action: 'skipped_exhausted'; attempts: number };
+  | { action: 'skipped_exhausted'; attempts: number }
+  | { action: 'skipped_active_notice'; attempts: number };
 
 export interface SyncOptions {
   vapid?: VapidConfig | null;
   pushKv?: PushKvStore;
   gemini?: GeminiConfig | null;
   throwOnDetailError?: boolean;
+  // 스케줄 러너 전용: 공지를 받아올 때까지 넥슨 조회를 재시도한다.
+  fetchRetry?: FetchRetryOptions;
 }
 
 export function aiSummaryCacheKey(noticeId: number): string {
@@ -345,6 +367,44 @@ export function syncSundayEventToKv(
   return pending;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 공지 정보를 받아올 때까지(또는 시도 한도까지) 일정 간격으로 넥슨 조회를 재시도한다.
+// "공지 없음" 응답과 조회 예외 모두 재시도 대상이며, 마지막 시도의 결과를 그대로 돌려준다.
+async function fetchSundayEventWithRetry(
+  apiKey: string,
+  now: Date,
+  fetchImpl: typeof fetch,
+  throwOnDetailError: boolean,
+  retry?: FetchRetryOptions
+): Promise<SundayEventApiResponse> {
+  const attempts = Math.max(1, Math.floor(retry?.attempts ?? 1));
+  const delayMs = Math.max(0, retry?.delayMs ?? 0);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const result = await fetchSundayEvent(apiKey, now, fetchImpl, throwOnDetailError);
+      if (result.notice || attempt >= attempts) return result;
+      console.log(
+        JSON.stringify({ message: 'nexon_notice_not_received_retry', attempt, attempts, delayMs })
+      );
+    } catch (err) {
+      if (attempt >= attempts) throw err;
+      console.error(
+        JSON.stringify({
+          message: 'nexon_fetch_failed_retry',
+          attempt,
+          attempts,
+          delayMs,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+    await sleep(delayMs);
+  }
+}
+
 async function syncSundayEventToKvInternal(
   kv: KvStore,
   apiKey: string,
@@ -352,11 +412,12 @@ async function syncSundayEventToKvInternal(
   fetchImpl: typeof fetch = fetch,
   options?: SyncOptions
 ): Promise<SundayEventApiResponse> {
-  const result = await fetchSundayEvent(
+  const result = await fetchSundayEventWithRetry(
     apiKey,
     now,
     fetchImpl,
-    options?.throwOnDetailError ?? false
+    options?.throwOnDetailError ?? false,
+    options?.fetchRetry
   );
   const previousCache = await readCachedSundayEvent(kv);
   let detectedChange: NoticeChangeRecord | null = null;
@@ -387,30 +448,47 @@ async function syncSundayEventToKvInternal(
     }
   }
 
-  // 넥슨 업데이트를 받아온 시점에 AI 요약을 생성·캐시한다 (푸시/공유 미리보기 공용).
-  // 본문 캐시 기록보다 먼저 확보해 요약 보류 여부를 같은 페이로드에 실을 수 있게 한다.
-  // 이미지가 없는 공지는 요약 생성 대상이 아니므로 summaryPendingSince를 남기지 않는다.
+  // 넥슨에서 받아온 사진/본문 정보는 요약 워크플로우와 별개로 즉시 KV·아카이브에 기록한다.
+  // AI 요약은 병행 실행하고, 성공/보류 결과만 summaryPendingSince와 푸시에 반영한다.
+  // (요약이 느리거나 실패해도 이번 주 공지·이미지 정보는 바로 최신 상태가 된다.)
   const hasSummaryImages = Boolean(
     result.notice && (extractImageUrls(result.notice.contentsHtml).length > 0 || result.notice.imageUrl)
   );
   const geminiConfigured = Boolean(hasSummaryImages && options?.gemini?.apiKey?.trim());
-  const ensuredSummary =
+  const summaryPromise =
     geminiConfigured && result.notice
-      ? await ensureAiSummary(kv, result.notice, options?.gemini, fetchImpl, now)
-      : undefined;
+      ? ensureAiSummary(kv, result.notice, options?.gemini, fetchImpl, now)
+      : Promise.resolve(undefined);
+  const pendingSince = geminiConfigured
+    ? previousCache?.summaryPendingSince ?? now.toISOString()
+    : undefined;
 
-  const payload: CachedSundayEvent = {
-    notice: result.notice,
-    fetchedAt: result.fetchedAt,
-    ...(geminiConfigured && !ensuredSummary
-      ? { summaryPendingSince: previousCache?.summaryPendingSince ?? now.toISOString() }
-      : {}),
-  };
-  await kv.put(KV_CACHE_KEY, JSON.stringify(payload), {
-    expirationTtl: KV_TTL_SECONDS,
-  });
+  await kv.put(
+    KV_CACHE_KEY,
+    JSON.stringify({
+      notice: result.notice,
+      fetchedAt: result.fetchedAt,
+      ...(pendingSince ? { summaryPendingSince: pendingSince } : {}),
+    }),
+    { expirationTtl: KV_TTL_SECONDS }
+  );
   if (result.notice) {
     await saveArchivedNotice(kv, result.notice, now);
+  }
+
+  const ensuredSummary = await summaryPromise;
+  if (geminiConfigured) {
+    // 요약이 확보되면 보류 표시를 지우고, 실패했으면 다음 주기 갱신·온디맨드 재검증이
+    // 요약만 다시 시도할 수 있도록 보류 시각을 남긴다.
+    await kv.put(
+      KV_CACHE_KEY,
+      JSON.stringify({
+        notice: result.notice,
+        fetchedAt: result.fetchedAt,
+        ...(!ensuredSummary && pendingSince ? { summaryPendingSince: pendingSince } : {}),
+      }),
+      { expirationTtl: KV_TTL_SECONDS }
+    );
   }
 
   if (result.notice?.imageUrl && options?.vapid) {
@@ -507,6 +585,7 @@ export type PeriodicRefreshResult =
   | { action: 'refreshed' }
   | { action: 'skipped_fresh' }
   | { action: 'skipped_after_scheduled' }
+  | { action: 'skipped_active_notice' }
   | { action: 'failed' };
 
 /**

@@ -14,7 +14,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshDueArchivedNotices } from '../worker/archive.ts';
-import { runPeriodicRefresh, runScheduledSync } from '../worker/sync.ts';
+import {
+  DEFAULT_NOTICE_FETCH_RETRY,
+  isNoticeEventActive,
+  readCachedSundayEvent,
+  readSyncState,
+  runPeriodicRefresh,
+  runScheduledSync,
+} from '../worker/sync.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WRANGLER_BIN = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
@@ -174,8 +181,36 @@ export function createRemoteKvStore(options = {}) {
 
 // /internal/sync 엔드포인트가 수행하던 순서를 그대로 실행한다:
 // 당일 1회 동기화 → (건너뛴 경우에만) 주기 갱신 → 만료 예정 아카이브 갱신.
-export async function runScheduledSyncJob({ kv, apiKey, vapid = null, gemini = null, now = new Date(), fetchImpl = fetch }) {
-  const syncOptions = { vapid, gemini };
+// 이번 주 공지를 이미 받아왔으면 일요일(이벤트 종료)까지 넥슨 조회를 멈춘다.
+export async function runScheduledSyncJob({
+  kv,
+  apiKey,
+  vapid = null,
+  gemini = null,
+  now = new Date(),
+  fetchImpl = fetch,
+  retry = null,
+}) {
+  const syncOptions = { vapid, gemini, ...(retry ? { fetchRetry: retry } : {}) };
+  const cached = await readCachedSundayEvent(kv);
+  const summaryPending = Boolean(cached?.summaryPendingSince && gemini?.apiKey?.trim());
+  if (cached?.notice && !summaryPending && isNoticeEventActive(cached.notice, now)) {
+    const state = await readSyncState(kv);
+    console.log(
+      JSON.stringify({
+        message: 'scheduled_sync_skipped_active_notice',
+        noticeId: cached.notice.noticeId,
+        dateEventEnd: cached.notice.dateEventEnd,
+      })
+    );
+    await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl);
+    return {
+      scheduled: { action: 'skipped_active_notice', attempts: state?.attempts ?? 0 },
+      periodic: { action: 'skipped_active_notice' },
+      ok: true,
+    };
+  }
+
   const scheduled = await runScheduledSync(kv, apiKey, now, fetchImpl, syncOptions);
   const periodic =
     scheduled.action === 'skipped_success' || scheduled.action === 'skipped_exhausted'
@@ -223,7 +258,13 @@ async function main() {
   const kv = createRemoteKvStore();
   let result;
   try {
-    result = await runScheduledSyncJob({ kv, apiKey, vapid, gemini });
+    result = await runScheduledSyncJob({
+      kv,
+      apiKey,
+      vapid,
+      gemini,
+      retry: DEFAULT_NOTICE_FETCH_RETRY,
+    });
   } finally {
     // 실패 경로에서도 동기화 상태/캐시 기록은 반영해 다음 실행의 재시도 판정을 유지한다.
     await kv.flush();

@@ -4,7 +4,10 @@
 
 ## 스케줄링 (중요)
 
-- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/scheduled-sync.yml`이 15분마다(`7,22,37,52 * * * *` UTC, 비정각) `scripts/scheduled-sync.mjs`를 실행한다. 러너가 데이터 수집·가공(넥슨 조회, Gemini 요약, 푸시 발송)을 마친 뒤 wrangler CLI(`kv key get/list` 읽기, `kv bulk put`/`kv bulk delete` 쓰기)로 Cloudflare KV(`SUNDAY_KV`)에 직접 기록한다. Worker HTTP 엔드포인트를 경유하지 않는다.
+- **주기 실행은 GitHub Actions schedule만 사용한다.** `.github/workflows/scheduled-sync.yml`이 한국 시각 매일 09~12시 정각에만(`0 0-3 * * *` UTC) `scripts/scheduled-sync.mjs`를 실행한다. 러너가 데이터 수집·가공(넥슨 조회, Gemini 요약, 푸시 발송)을 마친 뒤 wrangler CLI(`kv key get/list` 읽기, `kv bulk put`/`kv bulk delete` 쓰기)로 Cloudflare KV(`SUNDAY_KV`)에 직접 기록한다. Worker HTTP 엔드포인트를 경유하지 않는다.
+  - 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도한다(`DEFAULT_NOTICE_FETCH_RETRY`).
+  - 이번 주 공지를 받아오면 일요일(이벤트 종료, `dateEventEnd`)까지 원본 갱신을 멈춘다. AI 요약 보류 중일 때만 예외로 재시도한다.
+  - 사진/본문 정보는 AI 요약과 별개로 수신 즉시 KV·아카이브에 기록한다(요약은 병행 실행).
 - **Cloudflare Workers Cron은 사용하지 않는다.**
   - `wrangler.jsonc`에 `triggers.crons`를 넣지 않는다.
   - Worker에 `scheduled` 핸들러를 만들지 않는다.
@@ -18,7 +21,7 @@
 ## 동기화 실행
 
 - Worker에는 동기화 라우트가 없다. 구 `POST /internal/sync` 경로는 404를 반환하며, 전용 시크릿 `SYNC_SECRET`은 폐기·삭제됐다(Cloudflare/GitHub 모두 존재하지 않는다).
-- `scripts/scheduled-sync.mjs`는 `worker/sync.ts` 등의 로직을 재사용해 옛 엔드포인트와 같은 순서를 실행한다: `runScheduledSync`(당일 1회 의미론) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). KV 쓰기는 버퍼링했다가 마지막에 bulk put/delete로 일괄 반영하며, 실패 경로에서도 동기화 상태 기록은 flush한다.
+- `scripts/scheduled-sync.mjs`는 `worker/sync.ts` 등의 로직을 재사용해 옛 엔드포인트와 같은 순서를 실행한다: `runScheduledSync`(당일 1회 의미론) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). 이번 주 공지가 이미 진행 중(일요일 종료 전)이면 앞 두 단계는 건너뛰고 아카이브 갱신만 수행한다. KV 쓰기는 버퍼링했다가 마지막에 bulk put/delete로 일괄 반영하며, 실패 경로에서도 동기화 상태 기록은 flush한다.
 - 스크립트 실행에 필요한 환경변수: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXON_API_KEY`, `GEMINI_API_KEY`(선택), `VAPID_PRIVATE_KEY`(선택, 푸시 발송 시), `VAPID_PUBLIC_KEY`/`VAPID_SUBJECT`(선택, 없으면 `wrangler.jsonc` vars 폴백). 실제 값은 코드/문서에 기록하지 않는다.
 
 ## 배포

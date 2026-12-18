@@ -1054,12 +1054,13 @@ test('페이지 경로에 POST: 405', async () => {
   assert.equal(res.headers.get('Allow'), 'GET, HEAD');
 });
 
-test('sync 워크플로: schedule cron이 비정각에 존재하고 GitHub Actions 직접 KV 기록 계약을 유지', async () => {
+test('sync 워크플로: schedule cron이 한국 시각 09~12시 정각에만 존재하고 GitHub Actions 직접 KV 기록 계약을 유지', async () => {
   const yaml = await readFile(new URL('../.github/workflows/scheduled-sync.yml', import.meta.url), 'utf-8');
   const cron = /cron:\s*'([^']+)'/.exec(yaml)?.[1];
   assert.ok(cron, 'schedule cron이 따옴표 포함 한 줄로 존재해야 함');
-  const [minute] = cron!.split(' ');
-  assert.equal(minute, '7,22,37,52', '정각 부하 회피를 위해 비정각 분이어야 함 (60일 무활동 비활성화 후 cron 변경으로 재활성화)');
+  const [minute, hour] = cron!.split(' ');
+  assert.equal(minute, '0', '정각에만 시도해야 함');
+  assert.equal(hour, '0-3', '한국 시각(KST=UTC+9) 09~12시에만 시도해야 함');
   assert.match(yaml, /workflow_dispatch:/);
   assert.match(yaml, /node scripts\/scheduled-sync\.mjs/);
   assert.match(yaml, /CLOUDFLARE_API_TOKEN/);
