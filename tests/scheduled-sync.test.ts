@@ -560,7 +560,7 @@ test('runScheduledSyncJob: 요약이 실패해도 사진 정보는 남고 다음
   const result = await runScheduledSyncJob({
     kv,
     apiKey: 'test-key',
-    gemini: { apiKey: 'gemini-key' },
+    gemini: { apiKey: 'gemini-key', retryDelayMs: 0 },
     now: JOB_NOW,
     fetchImpl,
   });

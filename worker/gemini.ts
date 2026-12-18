@@ -3,12 +3,37 @@ import type { SundayEventNotice } from './nexon.ts';
 
 export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 export const GEMINI_DEFAULT_MODEL = 'gemini-4-hydrogen';
+// 모델 한도(쿼터/레이트리밋) 메시지를 받으면 다음 모델로 폴백한다.
+// GEMINI_MODEL로 시작 모델을 바꾸면 그 모델부터 체인 끝까지 시도한다.
+export const GEMINI_MODEL_CHAIN = [
+  GEMINI_DEFAULT_MODEL,
+  'gemini-4-neon',
+  'gemini-4-carbon',
+] as const;
 export const GEMINI_FETCH_TIMEOUT_MS = 60_000;
 export const GEMINI_IMAGE_HEAD_TIMEOUT_MS = 10_000;
+// 모델 한도 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도한다.
+export const GEMINI_OTHER_ERROR_RETRIES = 3;
+export const GEMINI_RETRY_DELAY_MS = 10_000;
 export const SUMMARY_MAX_IMAGES = 5;
 export const SUMMARY_MAX_CHARS = 300;
 export const HIGHLIGHT_MAX_ITEMS = 5;
 export const HIGHLIGHT_MAX_CHARS = 80;
+
+const GEMINI_MODEL_LIMIT_PATTERN =
+  /RESOURCE_EXHAUSTED|QUOTA_EXCEEDED|RATE_LIMIT_EXCEEDED|resource has been exhausted|\bquota\b|rate[\s_-]*limit|too many requests|(?:daily|usage|request|model)\s+limit|한도|할당량/i;
+
+export function isGeminiModelLimitResponse(status: number, bodyText = ''): boolean {
+  if (status === 429) return true;
+  return GEMINI_MODEL_LIMIT_PATTERN.test(bodyText);
+}
+
+export function geminiModelCandidates(config?: GeminiConfig | null): string[] {
+  const primary = config?.model?.trim() || GEMINI_DEFAULT_MODEL;
+  const chain: readonly string[] = GEMINI_MODEL_CHAIN;
+  const index = chain.indexOf(primary);
+  return index >= 0 ? [...chain.slice(index)] : [primary, ...chain];
+}
 
 const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.png': 'image/png',
@@ -22,11 +47,17 @@ export interface GeminiConfig {
   apiKey: string;
   model?: string;
   fetchTimeoutMs?: number;
+  // 테스트/운영 조정용. 미지정 시 GEMINI_RETRY_DELAY_MS(10초).
+  retryDelayMs?: number;
 }
 
 export interface SundaySummary {
   summary: string;
   highlights: string[];
+}
+
+export interface SundaySummaryWithModel extends SundaySummary {
+  model: string;
 }
 
 export interface GeminiImagePart {
@@ -205,12 +236,16 @@ function buildPrompt(notice: SundayEventNotice): string {
   ].join('\n');
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function summarizeSundayNotice(
   config: GeminiConfig | null | undefined,
   notice: SundayEventNotice,
   imageUrls: string[],
   fetchImpl: typeof fetch = fetch
-): Promise<SundaySummary | null> {
+): Promise<SundaySummaryWithModel | null> {
   const apiKey = config?.apiKey?.trim();
   if (!apiKey) return null;
 
@@ -221,67 +256,124 @@ export async function summarizeSundayNotice(
       return null;
     }
 
-    const body = {
-      model: config?.model?.trim() || GEMINI_DEFAULT_MODEL,
-      input: [{ type: 'text', text: buildPrompt(notice) }, ...imageParts],
-      generation_config: { thinking_level: 'low' },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: SUMMARY_SCHEMA,
-      },
-    };
+    const input = [{ type: 'text', text: buildPrompt(notice) }, ...imageParts];
+    const models = geminiModelCandidates(config);
+    const retryDelayMs = config?.retryDelayMs ?? GEMINI_RETRY_DELAY_MS;
+    const maxAttempts = GEMINI_OTHER_ERROR_RETRIES + 1;
 
-    // 503/429(과부하·속도 제한성 빠른 실패)는 짧은 백오프 후 1회 재시도한다.
-    // 타임아웃 abort는 이미 예산을 소진했으므로 재시도하지 않고 상위로 넘긴다.
-    let res: Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      res = await fetchWithTimeout(
-        fetchImpl,
-        GEMINI_INTERACTIONS_URL,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-            'Api-Revision': '2026-05-20',
-          },
-          body: JSON.stringify(body),
+    for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+      const model = models[modelIndex]!;
+      const nextModel = models[modelIndex + 1] ?? null;
+      const body = {
+        model,
+        input,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SUMMARY_SCHEMA,
         },
-        config?.fetchTimeoutMs ?? GEMINI_FETCH_TIMEOUT_MS
-      );
-      if (res.ok) break;
-      const retryable = res.status === 503 || res.status === 429;
-      console.error(
-        JSON.stringify({
-          message: 'gemini_summary_failed',
-          noticeId: notice.noticeId,
-          status: res.status,
-          attempt: attempt + 1,
-          retryable,
-        })
-      );
-      if (!retryable || attempt === 1) return null;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    if (!res?.ok) return null;
+      };
 
-    const payload: unknown = await res.json().catch(() => null);
-    const summary = parseGeminiSummary(extractGeminiOutputText(payload));
-    if (!summary) {
-      console.error(JSON.stringify({ message: 'gemini_summary_parse_failed', noticeId: notice.noticeId }));
-      return null;
+      // 모델 한도 메시지는 즉시 다음 모델로 폴백한다.
+      // 그 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도한다.
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const willRetry = attempt < maxAttempts;
+        let res: Response;
+        try {
+          res = await fetchWithTimeout(
+            fetchImpl,
+            GEMINI_INTERACTIONS_URL,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+                'Api-Revision': '2026-05-20',
+              },
+              body: JSON.stringify(body),
+            },
+            config?.fetchTimeoutMs ?? GEMINI_FETCH_TIMEOUT_MS
+          );
+        } catch (err) {
+          console.error(
+            JSON.stringify({
+              message: 'gemini_summary_error',
+              noticeId: notice.noticeId,
+              model,
+              attempt,
+              willRetry,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          );
+          if (!willRetry) return null;
+          await waitMs(retryDelayMs);
+          continue;
+        }
+
+        if (res.ok) {
+          const payload: unknown = await res.json().catch(() => null);
+          const summary = parseGeminiSummary(extractGeminiOutputText(payload));
+          if (!summary) {
+            console.error(
+              JSON.stringify({
+                message: 'gemini_summary_parse_failed',
+                noticeId: notice.noticeId,
+                model,
+                attempt,
+                willRetry,
+              })
+            );
+            if (!willRetry) return null;
+            await waitMs(retryDelayMs);
+            continue;
+          }
+
+          console.log(
+            JSON.stringify({
+              message: 'gemini_summary_created',
+              noticeId: notice.noticeId,
+              model,
+              imageCount: imageParts.length,
+              highlightCount: summary.highlights.length,
+            })
+          );
+          return { ...summary, model };
+        }
+
+        const rawDetail = await res.text().catch(() => '');
+        const detail = rawDetail.trim().slice(0, 300);
+        if (isGeminiModelLimitResponse(res.status, rawDetail)) {
+          console.error(
+            JSON.stringify({
+              message: 'gemini_summary_model_limit',
+              noticeId: notice.noticeId,
+              model,
+              status: res.status,
+              nextModel,
+              detail,
+            })
+          );
+          break;
+        }
+
+        console.error(
+          JSON.stringify({
+            message: 'gemini_summary_failed',
+            noticeId: notice.noticeId,
+            model,
+            status: res.status,
+            attempt,
+            willRetry,
+            detail,
+          })
+        );
+        if (!willRetry) return null;
+        await waitMs(retryDelayMs);
+      }
     }
 
-    console.log(
-      JSON.stringify({
-        message: 'gemini_summary_created',
-        noticeId: notice.noticeId,
-        imageCount: imageParts.length,
-        highlightCount: summary.highlights.length,
-      })
-    );
-    return summary;
+    return null;
   } catch (err) {
     console.error(
       JSON.stringify({

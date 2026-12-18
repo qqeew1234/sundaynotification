@@ -803,7 +803,7 @@ test('runPeriodicRefresh: Gemini 실패 시 summaryPending으로 남기고 본�
     pushCalls++;
     return new Response(null, { status: 201 });
   }) as typeof fetch;
-  const gemini = { apiKey: 'gk' };
+  const gemini = { apiKey: 'gk', retryDelayMs: 0 };
 
   const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
   assert.deepEqual(r1, { action: 'failed' });
@@ -916,7 +916,7 @@ test('runPeriodicRefresh: 이미 발송한 공지의 본문만 수정(이미지 
     return new Response(null, { status: 201 });
   }) as typeof fetch;
 
-  const gemini = { apiKey: 'gk' };
+  const gemini = { apiKey: 'gk', retryDelayMs: 0 };
   const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
   assert.deepEqual(r1, { action: 'failed' });
   assert.equal(pushCalls, 0);

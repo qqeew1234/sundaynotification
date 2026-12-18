@@ -7,7 +7,7 @@ import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
 import { isAlreadyNotified, isUpdateAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
-import { GEMINI_DEFAULT_MODEL, summarizeSundayNotice } from './gemini.ts';
+import { summarizeSundayNotice } from './gemini.ts';
 import type { GeminiConfig } from './gemini.ts';
 import {
   findPendingNoticeChange,
@@ -172,7 +172,7 @@ async function ensureAiSummary(
     contentsHash: await noticeHash(notice),
     summary: summary.summary,
     highlights: summary.highlights,
-    model: gemini.model?.trim() || GEMINI_DEFAULT_MODEL,
+    model: summary.model,
     createdAt: now.toISOString(),
   };
   try {
