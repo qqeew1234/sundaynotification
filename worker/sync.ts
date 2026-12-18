@@ -341,7 +341,7 @@ export function toApiResponse(
   };
 }
 
-// 동시 sync 호출(스케줄/온디맨드 재검증 경합)을 KV 인스턴스 단위로 하나의 실행으로 합친다.
+// 동시 sync 호출(스케줄/수동 동기화 경합)을 KV 인스턴스 단위로 하나의 실행으로 합친다.
 // 서로 다른 isolate 사이의 경합은 KV 일관성 한계로 강한 보장이 안 되므로,
 // 푸시 멱등성 키가 최종 방어선 역할을 한다.
 const inFlightSyncs = new WeakMap<KvStore, Promise<SundayEventApiResponse>>();
@@ -478,7 +478,7 @@ async function syncSundayEventToKvInternal(
 
   const ensuredSummary = await summaryPromise;
   if (geminiConfigured) {
-    // 요약이 확보되면 보류 표시를 지우고, 실패했으면 다음 주기 갱신·온디맨드 재검증이
+    // 요약이 확보되면 보류 표시를 지우고, 실패했으면 다음 주기 갱신이
     // 요약만 다시 시도할 수 있도록 보류 시각을 남긴다.
     await kv.put(
       KV_CACHE_KEY,

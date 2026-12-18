@@ -632,13 +632,14 @@ test('알 수 없는 /api 경로: 404, 잘못된 메서드: 405 + Allow', async 
   assert.equal(await head.text(), '');
 });
 
-test('GET /api/sunday-event: 캐시 없음 + API 키 없음 → 503 unconfigured', async () => {
+test('GET /api/sunday-event: 캐시가 없으면 동기화 전까지 503 error', async () => {
   const fetchApp = createApp(createMockKv());
   const res = await fetchApp('/api/sunday-event');
   assert.equal(res.status, 503);
-  const body = (await res.json()) as { status: string; summary: string | null };
-  assert.equal(body.status, 'unconfigured');
+  const body = (await res.json()) as { status: string; summary: string | null; error?: string };
+  assert.equal(body.status, 'error');
   assert.equal(body.summary, null);
+  assert.match(body.error ?? '', /동기화/);
 });
 
 test('GET /api/sunday-event: KV AI 요약이 있으면 summary 필드(최상위+notice)에 포함', async () => {
@@ -677,55 +678,32 @@ test('GET /api/sunday-event: KV AI 요약이 있으면 summary 필드(최상위+
   assert.equal(noSummaryBody.notice?.summary, undefined);
 });
 
-test('GET /api/sunday-event: 오래된 캐시는 넥슨 수정본으로 재검증하고, 신선한 캐시는 재조회하지 않음', async () => {
+test('GET /api/sunday-event: 오래된 캐시도 재조회 없이 그대로 서빙한다 (Worker KV 읽기 전용)', async () => {
   const notice = { ...sampleNotice(1421, '특별 이벤트'), dateEventEnd: '2099-01-01T23:59:00+09:00' };
   const staleFetchedAt = new Date(Date.now() - 3600_000).toISOString();
   const kv = createMockKv({
     [KV_CACHE_KEY]: { fetchedAt: staleFetchedAt, notice },
   });
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key' });
+  const app = createApp(kv);
 
-  let nexonCalls = 0;
+  let fetchCalls = 0;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url.includes('open.api.nexon.com')) {
-      nexonCalls++;
-      if (url.includes('/detail')) {
-        return Response.json({
-          title: '[썬데이 메이플] 수정 제목',
-          contents: '<p>수정된 본문</p><img src="https://cdn.example.com/modified.png">',
-        });
-      }
-      return Response.json({
-        event_notice: [{
-          title: '[썬데이 메이플] 수정 제목',
-          url: 'https://maplestory.nexon.com/News/Event/1421',
-          thumbnail_url: 'https://cdn.example.com/thumb.png',
-          notice_id: 1421,
-          date: '2098-12-31T10:00:00+09:00',
-          date_event_start: '2098-12-31T10:00:00+09:00',
-          date_event_end: '2099-01-01T23:59:00+09:00',
-        }],
-      });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    throw new Error('Worker는 외부 조회를 하면 안 됨');
   }) as typeof fetch;
 
   try {
+    // 15분 이상 지난 캐시여도 온디맨드 재검증 없이 캐시를 그대로 내려준다.
     const res = await app('/api/sunday-event');
     assert.equal(res.status, 200);
-    const body = (await res.json()) as { notice: SundayEventNotice | null };
-    assert.equal(body.notice?.title, '[썬데이 메이플] 수정 제목');
-    assert.ok(body.notice?.contentsHtml.includes('수정된 본문'));
-    assert.ok(nexonCalls > 0);
+    const body = (await res.json()) as { notice: SundayEventNotice | null; fetchedAt: string };
+    assert.equal(body.notice?.title, '특별 이벤트');
+    assert.equal(body.fetchedAt, staleFetchedAt);
 
-    const callsAfterRevalidate = nexonCalls;
-    const res2 = await app('/api/sunday-event');
+    const res2 = await app('/');
     assert.equal(res2.status, 200);
-    const body2 = (await res2.json()) as { notice: SundayEventNotice | null };
-    assert.ok(body2.notice?.contentsHtml.includes('수정된 본문'));
-    assert.equal(nexonCalls, callsAfterRevalidate);
+    assert.equal(fetchCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -733,7 +711,7 @@ test('GET /api/sunday-event: 오래된 캐시는 넥슨 수정본으로 재검�
 
 test('POST /internal/sync: 동기화 라우트 제거됨 (GitHub Actions 직접 KV 기록으로 이관, 어떤 요청도 404)', async () => {
   const kv = createMockKv();
-  const app = createApp(kv, { NEXON_API_KEY: 'test-key' });
+  const app = createApp(kv);
 
   const postRes = await app('/internal/sync', {
     method: 'POST',
@@ -1012,7 +990,7 @@ test('GET /: 캐시된 공지 SSR + 초기 데이터 JSON 이스케이프', asyn
   assert.doesNotMatch(html, /<\/script><script>alert\(1\)<\/script>/);
 });
 
-test('GET /: API 키 없음(unconfigured 503) 시 SSR 상태코드 503 전파', async () => {
+test('GET /: 동기화 캐시 없음(503) 시 SSR 상태코드 503 전파', async () => {
   const fetchApp = createApp(createMockKv());
   const res = await fetchApp('/');
   assert.equal(res.status, 503);

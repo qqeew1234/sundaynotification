@@ -16,7 +16,8 @@
   - `deploy.yml`: main 푸시 시 검증 + Cloudflare 배포 + Worker 시크릿 동기화
   - `scheduled-sync.yml`: 스케줄로 러너 동기화 스크립트 실행
 - 새 주기 작업이 필요하면 Workers 크론이나 Worker 인증 엔드포인트가 아니라 러너 스크립트 + wrangler CLI 직접 기록 패턴을 따른다.
-- GitHub Actions cron은 best-effort라 지연/누락이 있을 수 있다. 그래서 요청 시점 stale 재검증(`handleSundayEvent`, 15분 경과 시 원본 재조회)은 크론이 아니라 온디맨드 경로로 유지한다. 이 경로가 런타임에 쓰므로 `NEXON_API_KEY`/`GEMINI_API_KEY`/`VAPID_PRIVATE_KEY`는 Worker 시크릿으로도 유지한다.
+- GitHub Actions cron은 best-effort라 지연/누락이 있을 수 있다. 지연/누락은 `/api/health`의 `lastSyncAt`으로 감지한다.
+- **Worker 런타임은 KV 읽기 전용이다.** `handleSundayEvent`는 방문자 요청 시 넥슨/제미니를 호출하거나 캐시·아카이브를 쓰지 않고, KV에 기록된 공지·요약 캐시만 서빙한다(캐시가 없으면 503). 동기화는 GitHub Actions 스케줄러(`scheduled-sync.yml`)와 수동 실행(`workflow_dispatch`, 로컬 `npm run sync:scheduled`) 경로로만 수행한다.
 
 ## 동기화 실행
 
@@ -32,5 +33,5 @@
 ## 비밀값
 
 - 코드에 API 키/시크릿을 쓰지 않는다. 운영 비밀값은 GitHub Secrets가 원본이며, 배포 시 Worker secret으로 동기화한다.
-- Worker 시크릿 동기화 대상은 런타임 온디맨드 재검증·푸시 테스트 라우트에 필요한 `NEXON_API_KEY`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY`뿐이다. `PUSH_TEST_SECRET`은 Worker에 수동 등록하는 런타임 전용 시크릿이다.
+- Worker 시크릿 동기화 대상은 푸시 테스트 라우트에 필요한 `VAPID_PRIVATE_KEY`뿐이다. `PUSH_TEST_SECRET`은 Worker에 수동 등록하는 런타임 전용 시크릿이다. 넥슨/제미니 키는 GitHub Actions 러너(스케줄 동기화)에서만 사용한다.
 - 로컬 개발용 값은 `.dev.vars`(gitignore 대상)에만 둔다.

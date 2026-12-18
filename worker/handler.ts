@@ -1,5 +1,5 @@
 import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
-import { getArchivedNotice, listArchivedNotices, saveArchivedNotice } from './archive.ts';
+import { getArchivedNotice, listArchivedNotices } from './archive.ts';
 import type { InitialPage } from '../src/page-types.ts';
 import {
   buildSundayPushPayload,
@@ -10,27 +10,23 @@ import {
   validatePushSubscription,
 } from './push.ts';
 import type { VapidConfig } from './push.ts';
-import type { GeminiConfig } from './gemini.ts';
 import {
   attachAiSummary,
-  isCachedSundayEventStale,
   readCachedAiSummary,
   readCachedSundayEvent,
-  syncSundayEventToKv,
   toApiResponse,
 } from './sync.ts';
 import type { KvStore } from './sync.ts';
 import { isLocalDevHost, withSecurityHeaders } from './security.ts';
 import { SITE_ORIGIN } from './seo.ts';
 
+// Worker 런타임은 동기화하지 않는다: KV에 기록된 캐시를 읽어 서빙할 뿐,
+// 넥슨/제미니 조회나 캐시 쓰기를 하지 않는다 (동기화는 GitHub Actions 러너 전용).
 export interface WorkerEnv {
   SUNDAY_KV: KvStore;
   ASSETS: {
     fetch(input: Request): Promise<Response>;
   };
-  NEXON_API_KEY?: string;
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
@@ -56,13 +52,6 @@ const API_ROUTES = [
   { method: 'POST', path: '/api/push/unsubscribe' },
   { method: 'POST', path: '/api/push/test' },
 ] as const;
-
-function getGeminiConfig(env: WorkerEnv): GeminiConfig | null {
-  const apiKey = env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  const model = env.GEMINI_MODEL?.trim();
-  return model ? { apiKey, model } : { apiKey };
-}
 
 function getVapidConfig(env: WorkerEnv): VapidConfig | null {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
@@ -142,9 +131,6 @@ async function fetchLiveJson<T>(path: string): Promise<{ data: T; status: number
 }
 
 export function createHandler(deps: { renderPage: RenderPageFn }) {
-  // 캐시 응답 경로에서 아카이빙을 매 요청 KV get+put 으로 반복하지 않기 위한 isolate 메모리 메모
-  let lastArchivedCacheKey: string | null = null;
-
   async function handleSundayEvent(env: WorkerEnv, live = false): Promise<Response> {
     if (live) {
       const liveRes = await fetchLiveJson<SundayEventApiResponse>('/api/sunday-event');
@@ -157,84 +143,23 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
     }
     const now = new Date();
     const cached = await readCachedSundayEvent(env.SUNDAY_KV);
-    if (cached && isCachedSundayEventStale(cached, now)) {
-      // 캐시가 오래됐으면 넥슨에서 수정본을 다시 가져와 반영한다.
-      // 실패하면 아래에서 기존 캐시를 그대로 서빙한다 (상세 실패 시 캐시를 덮어쓰지 않음).
-      const revalidateKey = env.NEXON_API_KEY?.trim();
-      if (revalidateKey) {
-        try {
-          const body = await syncSundayEventToKv(env.SUNDAY_KV, revalidateKey, now, fetch, {
-            vapid: getVapidConfig(env),
-            gemini: getGeminiConfig(env),
-            throwOnDetailError: true,
-          });
-          return Response.json(body, {
-            status: 200,
-            headers: {
-              'Cache-Control': 'no-cache',
-              'CDN-Cache-Control': 'public, max-age=60',
-            },
-          });
-        } catch (err) {
-          console.error(JSON.stringify({
-            message: 'notice_revalidate_failed_serving_cache',
-            error: err instanceof Error ? err.message : String(err),
-          }));
-        }
-      }
-    }
-    if (cached) {
-      if (cached.notice) {
-        const archiveKey = `${cached.notice.noticeId}:${cached.fetchedAt}`;
-        if (archiveKey !== lastArchivedCacheKey) {
-          lastArchivedCacheKey = archiveKey;
-          await saveArchivedNotice(env.SUNDAY_KV, cached.notice, new Date(cached.fetchedAt), now);
-        }
-      }
-      const summaryText = cached.notice
-        ? (await readCachedAiSummary(env.SUNDAY_KV, cached.notice))?.summary ?? null
-        : null;
-      return Response.json(toApiResponse(cached, now, summaryText), {
-        status: 200,
-        headers: {
-          'Cache-Control': 'no-cache',
-          'CDN-Cache-Control': 'public, max-age=60',
-        },
-      });
-    }
-
-    const apiKey = env.NEXON_API_KEY?.trim();
-    if (!apiKey) {
-      return Response.json(emptyBody('unconfigured', 'NEXON_API_KEY 시크릿이 설정되지 않았습니다.', now), {
-        status: 503,
-        headers: { 'Cache-Control': 'no-store' },
-      });
-    }
-
-    try {
-      const body = await syncSundayEventToKv(env.SUNDAY_KV, apiKey, now, fetch, {
-        vapid: getVapidConfig(env),
-        gemini: getGeminiConfig(env),
-      });
-      return Response.json(body, {
-        status: 200,
-        headers: {
-          'Cache-Control': 'no-cache',
-          'CDN-Cache-Control': 'public, max-age=60',
-        },
-      });
-    } catch (err) {
-      console.error(
-        JSON.stringify({
-          message: 'nexon_api_error',
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
+    if (!cached) {
+      // 동기화는 GitHub Actions 러너만 수행하므로, KV에 캐시가 없으면 서빙할 데이터가 없다.
       return Response.json(
-        emptyBody('error', '메이플스토리 이벤트 공지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.', now),
-        { status: 502, headers: { 'Cache-Control': 'no-store' } }
+        emptyBody('error', '동기화된 썬데이 공지가 아직 없습니다. 잠시 후 다시 시도해 주세요.', now),
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
       );
     }
+    const summaryText = cached.notice
+      ? (await readCachedAiSummary(env.SUNDAY_KV, cached.notice))?.summary ?? null
+      : null;
+    return Response.json(toApiResponse(cached, now, summaryText), {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-cache',
+        'CDN-Cache-Control': 'public, max-age=60',
+      },
+    });
   }
 
   async function handlePageRequest(
