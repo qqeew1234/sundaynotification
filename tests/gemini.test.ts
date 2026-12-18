@@ -11,6 +11,7 @@ import {
   mimeTypeForImageUrl,
   parseGeminiSummary,
   summarizeSundayNotice,
+  summarizeSundayNoticeWithDiagnostics,
 } from '../worker/gemini.ts';
 import { extractFirstImageUrl, extractImageUrls } from '../worker/nexon.ts';
 import type { EventNotice, SundayEventNotice } from '../worker/nexon.ts';
@@ -358,6 +359,74 @@ test('summarizeSundayNotice: 모든 모델이 한도 메시지면 null 반환', 
   assert.deepEqual(requestedModels, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']);
 });
 
+test('summarizeSundayNoticeWithDiagnostics: 모든 모델 한도 소진 시 원인·시도 모델을 남긴다', async () => {
+  const requestedModels: string[] = [];
+  const limited = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    requestedModels.push(body.model);
+    return new Response('{"error":{"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}', {
+      status: 429,
+    });
+  }) as typeof fetch;
+
+  const outcome = await summarizeSundayNoticeWithDiagnostics(
+    { apiKey: 'k' },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    limited
+  );
+  assert.equal(outcome.summary, null);
+  assert.ok(outcome.failure);
+  assert.equal(outcome.failure.code, 'model_limit_exhausted');
+  assert.deepEqual(outcome.failure.modelsTried, [
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+  ]);
+  assert.equal(outcome.failure.model, 'gemini-4-carbon');
+  assert.equal(outcome.failure.status, 429);
+  assert.match(outcome.failure.message, /모든 Gemini 모델이 한도\/할당량 초과로 실패했습니다/);
+  assert.match(outcome.failure.message, /gemini-4-carbon=429/);
+  assert.equal(requestedModels.length, 3);
+});
+
+test('summarizeSundayNoticeWithDiagnostics: HTTP 503 반복 실패 시 모델·상태·시도 횟수를 남긴다', async () => {
+  const always503 = (async () => new Response('overloaded', { status: 503 })) as typeof fetch;
+  const outcome = await summarizeSundayNoticeWithDiagnostics(
+    { apiKey: 'k', retryDelayMs: 0 },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    always503
+  );
+  assert.equal(outcome.summary, null);
+  assert.equal(outcome.failure?.code, 'http_error');
+  assert.equal(outcome.failure?.model, 'gemini-4-hydrogen');
+  assert.equal(outcome.failure?.status, 503);
+  assert.equal(outcome.failure?.attempts, 4);
+  assert.match(
+    outcome.failure?.message ?? '',
+    /gemini-4-hydrogen 요청 실패 \(HTTP 503, 4회 시도\): overloaded/
+  );
+});
+
+test('summarizeSundayNoticeWithDiagnostics: 타임아웃은 timeout 원인과 시도 횟수를 남긴다', async () => {
+  const hanging = (async (_input: string | URL | Request, init?: RequestInit) => {
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('This operation was aborted')));
+    });
+  }) as typeof fetch;
+  const outcome = await summarizeSundayNoticeWithDiagnostics(
+    { apiKey: 'k', fetchTimeoutMs: 20, retryDelayMs: 0 },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    hanging
+  );
+  assert.equal(outcome.summary, null);
+  assert.equal(outcome.failure?.code, 'timeout');
+  assert.equal(outcome.failure?.attempts, 4);
+  assert.match(outcome.failure?.message ?? '', /요청 타임아웃 \(4회 시도\)/);
+});
+
 test('summarizeSundayNotice: 한도가 아닌 400 오류는 모델 폴백 대신 같은 모델로 3회 재시도', async () => {
   const requestedModels: string[] = [];
   const badRequest = (async (_input: string | URL | Request, init?: RequestInit) => {
@@ -592,7 +661,13 @@ test('runScheduledSync(Gemini): 요약 실패 시 실패 처리 후 다음 시�
   const options = { vapid, gemini: { apiKey: 'gemini-test-key', retryDelayMs: 0 } };
 
   const r1 = await runScheduledSync(kv, 'nexon-k', now, fetchImpl, options);
-  assert.deepEqual(r1, { action: 'failed', attempts: 1 });
+  assert.equal(r1.action, 'failed');
+  assert.ok('error' in r1);
+  assert.equal(r1.attempts, 1);
+  assert.match(
+    r1.error,
+    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 500, 4회 시도\): err/
+  );
   assert.equal(state.geminiCalls, 4);
   assert.equal(state.pushCalls, 0);
   assert.equal(await kv.get(aiSummaryCacheKey(777), 'json'), null);

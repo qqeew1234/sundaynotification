@@ -462,7 +462,10 @@ test('runScheduledSync: 상세 이미지 조회 실패 시 1분 후 재시도 �
   }) as typeof fetch;
 
   const r1 = await runScheduledSync(kv, 'k', new Date('2026-05-25T10:00:00+09:00'), mockFetch, { vapid });
-  assert.deepEqual(r1, { action: 'failed', attempts: 1 });
+  assert.equal(r1.action, 'failed');
+  assert.ok('error' in r1);
+  assert.equal(r1.attempts, 1);
+  assert.match(r1.error, /Nexon API responded 500/);
   assert.equal(pushCalls, 0);
 
   const r2 = await runScheduledSync(kv, 'k', new Date('2026-05-25T10:01:00+09:00'), mockFetch, { vapid });
@@ -487,10 +490,16 @@ test('runScheduledSync: 10:00 KST 성공 시 10:01 재시도 생략 & 4회 실�
   const kvFail = createMockKv();
   const failFetch = (async () => new Response('err', { status: 500 })) as typeof fetch;
   for (let i = 0; i < 4; i++) {
-    assert.deepEqual(
-      await runScheduledSync(kvFail, 'k', new Date(`2026-05-25T10:0${i}:00+09:00`), failFetch),
-      { action: 'failed', attempts: i + 1 }
+    const result = await runScheduledSync(
+      kvFail,
+      'k',
+      new Date(`2026-05-25T10:0${i}:00+09:00`),
+      failFetch
     );
+    assert.equal(result.action, 'failed');
+    assert.ok('error' in result);
+    assert.equal(result.attempts, i + 1);
+    assert.match(result.error, /Nexon API responded 500/);
   }
   assert.deepEqual(
     await runScheduledSync(kvFail, 'k', new Date('2026-05-25T10:04:00+09:00'), failFetch),
@@ -806,7 +815,12 @@ test('runPeriodicRefresh: Gemini 실패 시 summaryPending으로 남기고 본�
   const gemini = { apiKey: 'gk', retryDelayMs: 0 };
 
   const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
-  assert.deepEqual(r1, { action: 'failed' });
+  assert.equal(r1.action, 'failed');
+  assert.ok('error' in r1);
+  assert.match(
+    r1.error,
+    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 503, 4회 시도\): overloaded/
+  );
   assert.equal(pushCalls, 0);
   const pendingCache = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
   assert.equal(pendingCache?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
@@ -918,7 +932,12 @@ test('runPeriodicRefresh: 이미 발송한 공지의 본문만 수정(이미지 
 
   const gemini = { apiKey: 'gk', retryDelayMs: 0 };
   const r1 = await runPeriodicRefresh(kv, 'k', now, mockFetch, { vapid, gemini });
-  assert.deepEqual(r1, { action: 'failed' });
+  assert.equal(r1.action, 'failed');
+  assert.ok('error' in r1);
+  assert.match(
+    r1.error,
+    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 500, 4회 시도\): overloaded/
+  );
   assert.equal(pushCalls, 0);
 
   geminiPhase = 'ok';

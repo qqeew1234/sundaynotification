@@ -7,8 +7,8 @@ import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
 import { isAlreadyNotified, isUpdateAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
-import { summarizeSundayNotice } from './gemini.ts';
-import type { GeminiConfig } from './gemini.ts';
+import { summarizeSundayNoticeWithDiagnostics } from './gemini.ts';
+import type { GeminiConfig, GeminiSummaryFailure } from './gemini.ts';
 import {
   findPendingNoticeChange,
   markNoticeChangeDispatched,
@@ -86,7 +86,7 @@ export interface KvStore {
 export type ScheduledSyncResult =
   | { action: 'synced'; attempts: number }
   | { action: 'waiting_notice'; attempts: number }
-  | { action: 'failed'; attempts: number }
+  | { action: 'failed'; attempts: number; error: string }
   | { action: 'skipped_success'; attempts: number }
   | { action: 'skipped_exhausted'; attempts: number }
   | { action: 'skipped_active_notice'; attempts: number };
@@ -140,6 +140,17 @@ interface PushSummaryResolution {
   // Gemini 미설정 시에는 기존 폴백 본문으로 발송한다 (shouldSend=true, summaryText=null).
   shouldSend: boolean;
   summaryText: string | null;
+  failureMessage?: string | null;
+}
+
+interface EnsuredAiSummary {
+  summary: CachedAiSummary | null;
+  failure: GeminiSummaryFailure | null;
+}
+
+function formatAiSummaryFailure(failure: GeminiSummaryFailure | null | undefined): string {
+  const detail = failure?.message?.trim();
+  return `ai_summary_unavailable: ${detail || 'AI 요약을 확보하지 못해 푸시를 보류했습니다.'}`;
 }
 
 // AI 요약 확보(캐시 우선, 없으면 Gemini 생성 후 캐시 저장).
@@ -151,28 +162,28 @@ async function ensureAiSummary(
   gemini: GeminiConfig | null | undefined,
   fetchImpl: typeof fetch,
   now: Date
-): Promise<CachedAiSummary | null> {
-  if (!gemini?.apiKey?.trim()) return null;
+): Promise<EnsuredAiSummary> {
+  if (!gemini?.apiKey?.trim()) return { summary: null, failure: null };
 
   const cached = await readCachedAiSummary(pushKv, notice);
   if (cached) {
     console.log(JSON.stringify({ message: 'gemini_summary_cache_hit', noticeId: notice.noticeId }));
-    return cached;
+    return { summary: cached, failure: null };
   }
 
   const imageUrls = extractImageUrls(notice.contentsHtml);
   if (imageUrls.length === 0 && notice.imageUrl) imageUrls.push(notice.imageUrl);
 
-  const summary = await summarizeSundayNotice(gemini, notice, imageUrls, fetchImpl);
-  if (!summary) return null;
+  const outcome = await summarizeSundayNoticeWithDiagnostics(gemini, notice, imageUrls, fetchImpl);
+  if (!outcome.summary) return { summary: null, failure: outcome.failure };
 
   const record: CachedAiSummary = {
     noticeId: notice.noticeId,
     imageUrl: notice.imageUrl,
     contentsHash: await noticeHash(notice),
-    summary: summary.summary,
-    highlights: summary.highlights,
-    model: summary.model,
+    summary: outcome.summary.summary,
+    highlights: outcome.summary.highlights,
+    model: outcome.summary.model,
     createdAt: now.toISOString(),
   };
   try {
@@ -188,7 +199,7 @@ async function ensureAiSummary(
       })
     );
   }
-  return record;
+  return { summary: record, failure: null };
 }
 
 async function resolvePushSummaryText(
@@ -197,15 +208,16 @@ async function resolvePushSummaryText(
   gemini: GeminiConfig | null | undefined,
   fetchImpl: typeof fetch,
   now: Date,
-  ensuredSummary?: CachedAiSummary | null,
+  ensuredSummary?: EnsuredAiSummary | null,
   updateKey?: string
 ): Promise<PushSummaryResolution> {
   if (!gemini?.apiKey?.trim()) return { shouldSend: true, summaryText: null };
 
-  const ensured =
+  const ensuredOutcome =
     ensuredSummary !== undefined
       ? ensuredSummary
       : await ensureAiSummary(pushKv, notice, gemini, fetchImpl, now);
+  const ensured = ensuredOutcome?.summary ?? null;
 
   // 이미 알린 공지/수정 해시면 발송은 건너뛰지만(notify가 중복 차단),
   // 위에서 OG용 요약을 이미 확보했으므로 그 결과를 그대로 넘긴다.
@@ -223,9 +235,15 @@ async function resolvePushSummaryText(
         message: 'push_blocked_waiting_ai_summary',
         noticeId: notice.noticeId,
         reason: 'summary_unavailable',
+        cause: ensuredOutcome?.failure?.code ?? 'unknown',
+        detail: ensuredOutcome?.failure?.message ?? null,
       })
     );
-    return { shouldSend: false, summaryText: null };
+    return {
+      shouldSend: false,
+      summaryText: null,
+      failureMessage: formatAiSummaryFailure(ensuredOutcome?.failure),
+    };
   }
 
   return { shouldSend: true, summaryText: ensured.summary };
@@ -476,7 +494,8 @@ async function syncSundayEventToKvInternal(
     await saveArchivedNotice(kv, result.notice, now);
   }
 
-  const ensuredSummary = await summaryPromise;
+  const summaryOutcome = await summaryPromise;
+  const ensuredSummary = summaryOutcome?.summary ?? null;
   if (geminiConfigured) {
     // 요약이 확보되면 보류 표시를 지우고, 실패했으면 다음 주기 갱신이
     // 요약만 다시 시도할 수 있도록 보류 시각을 남긴다.
@@ -505,19 +524,24 @@ async function syncSundayEventToKvInternal(
           options.gemini,
           fetchImpl,
           now,
-          ensuredSummary,
+          summaryOutcome,
           updateKey
         );
       } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
         console.error(
           JSON.stringify({
             message: 'push_summary_resolution_failed',
-            error: err instanceof Error ? err.message : String(err),
+            error: errorMessage,
           })
         );
         // Gemini 설정 시에는 요약 없는 발송을 하지 않는다 (스케줄 경로에서는 실패 처리되어 재시도됨).
         resolution = options.gemini?.apiKey?.trim()
-          ? { shouldSend: false, summaryText: null }
+          ? {
+              shouldSend: false,
+              summaryText: null,
+              failureMessage: `ai_summary_unavailable: 푸시 요약 처리 중 예외: ${errorMessage}`,
+            }
           : { shouldSend: true, summaryText: null };
       }
 
@@ -525,7 +549,10 @@ async function syncSundayEventToKvInternal(
         // AI 요약이 아직 없으므로 발송하지 않는다. 스케줄 동기화에서는 실패로 처리해
         // 다음 시도에서 요약을 다시 확보한 뒤 발송하게 한다.
         if (options?.throwOnDetailError) {
-          throw new Error('ai_summary_unavailable');
+          throw new Error(
+            resolution.failureMessage ??
+              'ai_summary_unavailable: AI 요약을 확보하지 못해 푸시를 보류했습니다.'
+          );
         }
       } else {
         try {
@@ -566,10 +593,10 @@ async function syncSundayEventToKvInternal(
   }
 
   // 응답에는 푸시/공유/OG 공용으로 쓰는 AI 요약을 실어 보낸다.
-  // ensuredSummary가 undefined(Gemini 미설정)인 경우에도 KV 캐시에 기존 요약이
+  // summaryOutcome이 undefined(Gemini 미설정)인 경우에도 KV 캐시에 기존 요약이
   // 있으면 읽어 내려가며, 원본 공지 객체(result.notice)는 저장된 그대로 둔다.
   const summaryText =
-    ensuredSummary !== undefined
+    summaryOutcome !== undefined
       ? ensuredSummary?.summary?.trim() || null
       : result.notice
         ? (await readCachedAiSummary(kv, result.notice))?.summary?.trim() || null
@@ -586,7 +613,7 @@ export type PeriodicRefreshResult =
   | { action: 'skipped_fresh' }
   | { action: 'skipped_after_scheduled' }
   | { action: 'skipped_active_notice' }
-  | { action: 'failed' };
+  | { action: 'failed'; error: string };
 
 /**
  * 당일 동기화 성공 여부와 무관하게, 캐시가 NOTICE_REVALIDATE_MS보다 오래됐으면
@@ -616,12 +643,13 @@ export async function runPeriodicRefresh(
     console.log(JSON.stringify({ message: 'periodic_notice_refresh_succeeded', at: now.toISOString() }));
     return { action: 'refreshed' };
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({
       message: 'periodic_notice_refresh_failed',
       at: now.toISOString(),
-      error: err instanceof Error ? err.message : String(err),
+      error: errorMessage,
     }));
-    return { action: 'failed' };
+    return { action: 'failed', error: errorMessage };
   }
 }
 
@@ -722,6 +750,6 @@ export async function runScheduledSync(
         error: errorMessage,
       })
     );
-    return { action: 'failed', attempts };
+    return { action: 'failed', attempts, error: errorMessage };
   }
 }

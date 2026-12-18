@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 // @ts-expect-error 타입 선언이 없는 .mjs 스크립트를 그대로 임포트한다
-import { createRemoteKvStore, isRetryableWranglerError, runScheduledSyncJob } from '../scripts/scheduled-sync.mjs';
+import { buildScheduledSyncFailureMarkdown, createRemoteKvStore, isRetryableWranglerError, reportActionFailure, runScheduledSyncJob, summarizeScheduledSyncFailure } from '../scripts/scheduled-sync.mjs';
 import { KV_CACHE_KEY, KV_SYNC_STATE_KEY } from '../worker/sync.ts';
 import { getKstDateString } from '../worker/nexon.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
@@ -320,8 +322,13 @@ test('runScheduledSyncJob: scheduled 실패 시 periodic 중복 실행 없이 ok
   assert.equal(result.periodic.action, 'skipped_after_scheduled');
   assert.equal(nexonCalls, 1);
   // 실패해도 동기화 상태는 기록되어 다음 실행이 재시도 횟수를 이어받는다
-  const state = JSON.parse(kv.map.get(KV_SYNC_STATE_KEY) ?? '{}') as { status?: string };
+  const state = JSON.parse(kv.map.get(KV_SYNC_STATE_KEY) ?? '{}') as {
+    status?: string;
+    lastError?: string | null;
+  };
   assert.equal(state.status, 'failed');
+  assert.match(state.lastError ?? '', /Nexon API responded 500/);
+  assert.match(summarizeScheduledSyncFailure(result), /예약 동기화 실패 \(시도 1회\): .*Nexon API responded 500/);
 });
 
 test('runScheduledSyncJob: scheduled가 skipped_success여도 periodic이 실패하면 ok=false', async () => {
@@ -352,6 +359,8 @@ test('runScheduledSyncJob: scheduled가 skipped_success여도 periodic이 실패
   assert.equal(result.ok, false);
   assert.equal(result.scheduled.action, 'skipped_success');
   assert.equal(result.periodic.action, 'failed');
+  assert.match(result.periodic.error, /Nexon API responded 500/);
+  assert.match(summarizeScheduledSyncFailure(result), /주기 갱신 실패: .*Nexon API responded 500/);
 });
 
 // 넥슨 목록/상세/웹/제미니 응답을 상황별로 흉내 내는 fetch 스텁.
@@ -571,4 +580,88 @@ test('runScheduledSyncJob: 요약이 실패해도 사진 정보는 남고 다음
     | null;
   assert.equal(cached?.notice?.imageUrl, 'https://cdn.example.com/sunday.png');
   assert.ok(cached?.summaryPendingSince);
+});
+
+test('summarizeScheduledSyncFailure·buildScheduledSyncFailureMarkdown: 원인과 조치 힌트를 명확히 표시', () => {
+  const failed = {
+    ok: false,
+    scheduled: {
+      action: 'failed',
+      attempts: 4,
+      error: 'ai_summary_unavailable: gemini-4-hydrogen 요청 실패 (HTTP 503, 4회 시도): overloaded',
+    },
+    periodic: { action: 'skipped_after_scheduled' },
+  };
+
+  const summary = summarizeScheduledSyncFailure(failed);
+  assert.match(summary, /예약 동기화 실패 \(시도 4회\)/);
+  assert.match(summary, /ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 503, 4회 시도\): overloaded/);
+
+  const markdown = buildScheduledSyncFailureMarkdown(failed, JOB_NOW);
+  assert.match(markdown, /^## ❌ Scheduled Sync 실패/);
+  assert.match(markdown, /- 실행 시각: /);
+  assert.match(markdown, /- 예약 동기화: 실패 — ai_summary_unavailable:/);
+  assert.match(markdown, /- 주기 갱신: 예약 동기화 실패로 생략/);
+  assert.match(markdown, /gemini_summary_\*/);
+
+  const periodicFailed = {
+    ok: false,
+    scheduled: { action: 'skipped_success', attempts: 1 },
+    periodic: { action: 'failed', error: 'Nexon API responded 500' },
+  };
+  assert.match(
+    summarizeScheduledSyncFailure(periodicFailed),
+    /^주기 갱신 실패: Nexon API responded 500$/
+  );
+  assert.match(
+    buildScheduledSyncFailureMarkdown(periodicFailed, JOB_NOW),
+    /- 주기 갱신: 실패 — Nexon API responded 500/
+  );
+});
+
+test('reportActionFailure: Actions 오류 어노테이션과 GITHUB_STEP_SUMMARY 기록', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scheduled-sync-report-'));
+  const summaryPath = join(dir, 'summary.md');
+  const logged: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    logged.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    reportActionFailure({
+      message: '예약 동기화 실패 (시도 4회): ai_summary_unavailable: HTTP 503',
+      markdown: '## ❌ Scheduled Sync 실패\n\n- 테스트 요약\n',
+      result: {
+        scheduled: { action: 'failed', attempts: 4, error: 'ai_summary_unavailable: HTTP 503' },
+        periodic: { action: 'skipped_after_scheduled' },
+      },
+      summaryPath,
+    });
+
+    const summaryFile = readFileSync(summaryPath, 'utf8');
+    assert.match(summaryFile, /## ❌ Scheduled Sync 실패/);
+    assert.match(summaryFile, /- 테스트 요약/);
+
+    const payloadLine = logged.find((line) => line.startsWith('{"status":"error"'));
+    assert.ok(payloadLine, '실패 JSON 로그가 있어야 함');
+    const payload = JSON.parse(payloadLine) as {
+      status: string;
+      message: string;
+      scheduled?: { action?: string; error?: string };
+      periodic?: { action?: string };
+    };
+    assert.equal(payload.status, 'error');
+    assert.match(payload.message, /예약 동기화 실패/);
+    assert.equal(payload.scheduled?.action, 'failed');
+    assert.equal(payload.periodic?.action, 'skipped_after_scheduled');
+    assert.ok(
+      logged.some((line) =>
+        line.startsWith('::error title=Scheduled Sync 실패::예약 동기화 실패 (시도 4회)')
+      ),
+      'GitHub Actions 오류 어노테이션이 출력되어야 함'
+    );
+  } finally {
+    console.error = originalError;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

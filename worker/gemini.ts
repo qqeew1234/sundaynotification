@@ -60,6 +60,32 @@ export interface SundaySummaryWithModel extends SundaySummary {
   model: string;
 }
 
+export type GeminiSummaryFailureCode =
+  | 'missing_api_key'
+  | 'no_images'
+  | 'model_limit_exhausted'
+  | 'http_error'
+  | 'timeout'
+  | 'network_error'
+  | 'parse_failed'
+  | 'unexpected_error';
+
+export interface GeminiSummaryFailure {
+  code: GeminiSummaryFailureCode;
+  // GitHub Actions 실패 요약·KV lastError에 그대로 실을 사람이 읽을 수 있는 원인.
+  message: string;
+  model?: string;
+  status?: number;
+  attempts?: number;
+  modelsTried?: string[];
+  detail?: string;
+}
+
+export interface GeminiSummaryOutcome {
+  summary: SundaySummaryWithModel | null;
+  failure: GeminiSummaryFailure | null;
+}
+
 export interface GeminiImagePart {
   type: 'image';
   uri: string;
@@ -240,26 +266,36 @@ function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function summarizeSundayNotice(
+export async function summarizeSundayNoticeWithDiagnostics(
   config: GeminiConfig | null | undefined,
   notice: SundayEventNotice,
   imageUrls: string[],
   fetchImpl: typeof fetch = fetch
-): Promise<SundaySummaryWithModel | null> {
+): Promise<GeminiSummaryOutcome> {
   const apiKey = config?.apiKey?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    return {
+      summary: null,
+      failure: { code: 'missing_api_key', message: 'GEMINI_API_KEY가 설정되지 않았습니다.' },
+    };
+  }
 
   try {
     const imageParts = await buildImageParts(imageUrls, fetchImpl);
     if (imageParts.length === 0) {
       console.warn(JSON.stringify({ message: 'gemini_summary_no_images', noticeId: notice.noticeId }));
-      return null;
+      return {
+        summary: null,
+        failure: { code: 'no_images', message: '요약에 사용할 수 있는 공지 이미지가 없습니다.' },
+      };
     }
 
     const input = [{ type: 'text', text: buildPrompt(notice) }, ...imageParts];
     const models = geminiModelCandidates(config);
     const retryDelayMs = config?.retryDelayMs ?? GEMINI_RETRY_DELAY_MS;
     const maxAttempts = GEMINI_OTHER_ERROR_RETRIES + 1;
+    const limitedModels: Array<{ model: string; status: number }> = [];
+    let lastLimit: { model: string; status: number; detail: string } | null = null;
 
     for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
       const model = models[modelIndex]!;
@@ -279,6 +315,7 @@ export async function summarizeSundayNotice(
       // 그 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도한다.
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const willRetry = attempt < maxAttempts;
+        const modelsTried = [...limitedModels.map((item) => item.model), model];
         let res: Response;
         try {
           res = await fetchWithTimeout(
@@ -296,6 +333,8 @@ export async function summarizeSundayNotice(
             config?.fetchTimeoutMs ?? GEMINI_FETCH_TIMEOUT_MS
           );
         } catch (err) {
+          const errorText = err instanceof Error ? err.message : String(err);
+          const isTimeout = /abort|timeout|timed out/i.test(errorText);
           console.error(
             JSON.stringify({
               message: 'gemini_summary_error',
@@ -303,10 +342,23 @@ export async function summarizeSundayNotice(
               model,
               attempt,
               willRetry,
-              error: err instanceof Error ? err.message : String(err),
+              error: errorText,
             })
           );
-          if (!willRetry) return null;
+          if (!willRetry) {
+            return {
+              summary: null,
+              failure: {
+                code: isTimeout ? 'timeout' : 'network_error',
+                model,
+                attempts: attempt,
+                modelsTried,
+                message: isTimeout
+                  ? `${model} 요청 타임아웃 (${attempt}회 시도): ${errorText}`
+                  : `${model} 네트워크 오류 (${attempt}회 시도): ${errorText}`,
+              },
+            };
+          }
           await waitMs(retryDelayMs);
           continue;
         }
@@ -324,7 +376,18 @@ export async function summarizeSundayNotice(
                 willRetry,
               })
             );
-            if (!willRetry) return null;
+            if (!willRetry) {
+              return {
+                summary: null,
+                failure: {
+                  code: 'parse_failed',
+                  model,
+                  attempts: attempt,
+                  modelsTried,
+                  message: `${model} 응답에서 요약 JSON을 해석하지 못했습니다 (${attempt}회 시도).`,
+                },
+              };
+            }
             await waitMs(retryDelayMs);
             continue;
           }
@@ -338,11 +401,11 @@ export async function summarizeSundayNotice(
               highlightCount: summary.highlights.length,
             })
           );
-          return { ...summary, model };
+          return { summary: { ...summary, model }, failure: null };
         }
 
         const rawDetail = await res.text().catch(() => '');
-        const detail = rawDetail.trim().slice(0, 300);
+        const detail = rawDetail.replace(/\s+/g, ' ').trim().slice(0, 300);
         if (isGeminiModelLimitResponse(res.status, rawDetail)) {
           console.error(
             JSON.stringify({
@@ -354,6 +417,8 @@ export async function summarizeSundayNotice(
               detail,
             })
           );
+          lastLimit = { model, status: res.status, detail };
+          limitedModels.push({ model, status: res.status });
           break;
         }
 
@@ -368,20 +433,59 @@ export async function summarizeSundayNotice(
             detail,
           })
         );
-        if (!willRetry) return null;
+        if (!willRetry) {
+          return {
+            summary: null,
+            failure: {
+              code: 'http_error',
+              model,
+              status: res.status,
+              attempts: attempt,
+              modelsTried,
+              detail,
+              message: `${model} 요청 실패 (HTTP ${res.status}, ${attempt}회 시도)${detail ? `: ${detail}` : ''}`,
+            },
+          };
+        }
         await waitMs(retryDelayMs);
       }
     }
 
-    return null;
+    const triedSummary = limitedModels.map((item) => `${item.model}=${item.status}`).join(', ');
+    const lastDetail = lastLimit?.detail ? ` 마지막 응답: ${lastLimit.detail}` : '';
+    return {
+      summary: null,
+      failure: {
+        code: 'model_limit_exhausted',
+        model: lastLimit?.model,
+        status: lastLimit?.status,
+        detail: lastLimit?.detail,
+        modelsTried: limitedModels.map((item) => item.model),
+        message: `모든 Gemini 모델이 한도/할당량 초과로 실패했습니다 (${triedSummary}).${lastDetail}`,
+      },
+    };
   } catch (err) {
+    const errorText = err instanceof Error ? err.message : String(err);
     console.error(
       JSON.stringify({
         message: 'gemini_summary_error',
         noticeId: notice.noticeId,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorText,
       })
     );
-    return null;
+    return {
+      summary: null,
+      failure: { code: 'unexpected_error', message: `Gemini 요약 처리 중 예외: ${errorText}` },
+    };
   }
+}
+
+export async function summarizeSundayNotice(
+  config: GeminiConfig | null | undefined,
+  notice: SundayEventNotice,
+  imageUrls: string[],
+  fetchImpl: typeof fetch = fetch
+): Promise<SundaySummaryWithModel | null> {
+  const outcome = await summarizeSundayNoticeWithDiagnostics(config, notice, imageUrls, fetchImpl);
+  return outcome.summary;
 }

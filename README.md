@@ -124,7 +124,7 @@ curl https://sundaynotification.yunyun.page/sitemap.xml
 
 GitHub Actions schedule이 한국 시각 매일 09~12시 정각에만(`0 0-3 * * *` UTC) `scripts/scheduled-sync.mjs`를 실행합니다. 러너가 넥슨 조회·Gemini 요약·푸시 발송까지 수행한 뒤 wrangler CLI(`kv bulk put`/`kv bulk delete`)로 Cloudflare KV에 직접 기록하므로, Worker에는 동기화 HTTP 엔드포인트가 없습니다(구 `POST /internal/sync`는 404). Worker 런타임은 KV 읽기 전용으로, 방문자 요청 시 넥슨/제미니를 호출하거나 캐시를 쓰지 않고 기록된 캐시만 서빙합니다(캐시가 없으면 503). 전용 시크릿 `SYNC_SECRET`도 폐기돼 Cloudflare/GitHub 어디에도 없습니다.
 
-스크립트는 옛 엔드포인트와 같은 순서로 실행합니다: `runScheduledSync`(당일 1회 동기화) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도하고, 이번 주 공지를 받아오면 일요일(이벤트 종료)까지 앞 두 단계를 건너뜁니다. 사진/본문 정보는 AI 요약과 별개로 수신 즉시 KV·아카이브에 기록되며, 요약은 병행 실행됩니다. 한쪽만 실패해도 전체 실패로 보고해 GitHub Actions UI에 실패가 노출됩니다.
+스크립트는 옛 엔드포인트와 같은 순서로 실행합니다: `runScheduledSync`(당일 1회 동기화) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도하고, 이번 주 공지를 받아오면 일요일(이벤트 종료)까지 앞 두 단계를 건너뜁니다. 사진/본문 정보는 AI 요약과 별개로 수신 즉시 KV·아카이브에 기록되며, 요약은 병행 실행됩니다. 한쪽만 실패해도 전체 실패로 보고해 GitHub Actions UI에 실패가 노출됩니다. 실패 시 실행 화면의 오류 어노테이션(`::error`)과 Step Summary에 실패한 단계·시도 횟수·원인(예: `예약 동기화 실패 (시도 4회): ai_summary_unavailable: gemini-4-hydrogen 요청 실패 (HTTP 503, 4회 시도): overloaded`)이 표시되고, 같은 원인이 KV 동기화 상태 `lastError`에도 남습니다.
 
 ```json
 {"status":"ok","scheduled":{"action":"skipped_success","attempts":1},"periodic":{"action":"skipped_fresh"}}

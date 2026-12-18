@@ -9,7 +9,7 @@
 //   NEXON_API_KEY, GEMINI_API_KEY(선택), VAPID_PRIVATE_KEY(선택),
 //   VAPID_PUBLIC_KEY/VAPID_SUBJECT(선택, 없으면 wrangler.jsonc vars 폴백)
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -249,10 +249,133 @@ export function resolveSyncConfig(env = process.env) {
   };
 }
 
+const ACTION_LABELS = {
+  synced: '당일 동기화 완료',
+  waiting_notice: '금요일 공지 대기',
+  failed: '실패',
+  skipped_success: '이미 성공해 생략',
+  skipped_exhausted: '오늘 최대 시도 소진',
+  skipped_active_notice: '이번 주 공지 진행 중으로 생략',
+  skipped_after_scheduled: '예약 동기화 실패로 생략',
+  skipped_fresh: '캐시 최신으로 생략',
+  refreshed: '주기 갱신 완료',
+};
+
+function labelAction(action) {
+  return ACTION_LABELS[action] ?? action ?? '알 수 없음';
+}
+
+function oneLine(value) {
+  return String(value).replace(/\s+/g, ' ').trim();
+}
+
+function formatKstTime(now) {
+  try {
+    return new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }).format(now);
+  } catch {
+    return now.toISOString();
+  }
+}
+
+export function summarizeScheduledSyncFailure(result) {
+  const parts = [];
+  if (result?.scheduled?.action === 'failed') {
+    parts.push(
+      `예약 동기화 실패 (시도 ${result.scheduled.attempts ?? 0}회): ${oneLine(
+        result.scheduled.error ?? '원인 미상'
+      )}`
+    );
+  }
+  if (result?.periodic?.action === 'failed') {
+    parts.push(`주기 갱신 실패: ${oneLine(result.periodic.error ?? '원인 미상')}`);
+  }
+  return parts.length > 0 ? parts.join(' / ') : '동기화 작업이 실패했습니다.';
+}
+
+export function buildScheduledSyncFailureMarkdown(result, now = new Date()) {
+  const scheduled = result?.scheduled;
+  const periodic = result?.periodic;
+  const lines = [
+    '## ❌ Scheduled Sync 실패',
+    '',
+    `- 실행 시각: ${formatKstTime(now)} (${now.toISOString()})`,
+    `- 요약: ${summarizeScheduledSyncFailure(result)}`,
+  ];
+  if (scheduled) {
+    lines.push(
+      `- 예약 동기화: ${labelAction(scheduled.action)}${
+        scheduled.action === 'failed' ? ` — ${oneLine(scheduled.error ?? '원인 미상')}` : ''
+      }`
+    );
+  }
+  if (periodic) {
+    lines.push(
+      `- 주기 갱신: ${labelAction(periodic.action)}${
+        periodic.action === 'failed' ? ` — ${oneLine(periodic.error ?? '원인 미상')}` : ''
+      }`
+    );
+  }
+  lines.push('', '상세 원인은 로그의 `gemini_summary_*`, `nexon_*`, `wrangler_kv_retry` 항목을 확인하세요.');
+  return `${lines.join('\n')}\n`;
+}
+
+function buildActionFailureMarkdown(message, now = new Date()) {
+  return [
+    '## ❌ Scheduled Sync 실패',
+    '',
+    `- 실행 시각: ${formatKstTime(now)} (${now.toISOString()})`,
+    `- 원인: ${oneLine(message)}`,
+    '',
+    '상세 로그를 확인하세요.',
+    '',
+  ].join('\n');
+}
+
+function escapeWorkflowCommand(value) {
+  return String(value).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+
+export function reportActionFailure({
+  title = 'Scheduled Sync 실패',
+  message,
+  markdown,
+  result,
+  summaryPath = process.env.GITHUB_STEP_SUMMARY,
+} = {}) {
+  const payload = { status: 'error', message };
+  if (result) {
+    payload.scheduled = result.scheduled;
+    payload.periodic = result.periodic;
+  }
+  console.error(JSON.stringify(payload));
+  console.error(`::error title=${title}::${escapeWorkflowCommand(message)}`);
+  if (summaryPath && markdown) {
+    try {
+      appendFileSync(summaryPath, markdown.endsWith('\n') ? markdown : `${markdown}\n`);
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'github_step_summary_write_failed',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+}
+
 async function main() {
   const { apiKey, vapid, gemini } = resolveSyncConfig();
   if (!apiKey) {
+    const message = 'NEXON_API_KEY가 설정되지 않아 동기화를 실행할 수 없습니다. GitHub Actions Secret을 확인하세요.';
     console.error(JSON.stringify({ message: 'scheduled_sync_missing_api_key' }));
+    reportActionFailure({
+      message,
+      markdown: buildActionFailureMarkdown(message),
+    });
     process.exit(1);
   }
   const kv = createRemoteKvStore();
@@ -269,14 +392,29 @@ async function main() {
     // 실패 경로에서도 동기화 상태/캐시 기록은 반영해 다음 실행의 재시도 판정을 유지한다.
     await kv.flush();
   }
-  console.log(JSON.stringify({ status: result.ok ? 'ok' : 'error', scheduled: result.scheduled, periodic: result.periodic }));
-  if (!result.ok) process.exit(1);
+  if (result.ok) {
+    console.log(
+      JSON.stringify({ status: 'ok', scheduled: result.scheduled, periodic: result.periodic })
+    );
+    return;
+  }
+  reportActionFailure({
+    message: summarizeScheduledSyncFailure(result),
+    markdown: buildScheduledSyncFailureMarkdown(result),
+    result,
+  });
+  process.exit(1);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    console.error(errorMessage);
+    reportActionFailure({
+      message: `동기화 스크립트 예외: ${oneLine(errorMessage)}`,
+      markdown: buildActionFailureMarkdown(`동기화 스크립트 예외: ${errorMessage}`),
+    });
     process.exit(1);
   });
 }
