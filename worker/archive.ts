@@ -61,6 +61,39 @@ export async function saveArchivedNotice(
   }
 }
 
+// 진행 중 공지의 대표 이미지 크기를 백필할 때 아카이브 레코드에도 함께 반영한다.
+// 본문(contentsHtml)·archivedAt·refreshedAt은 그대로 유지한다.
+export async function backfillArchivedNoticeImageSize(
+  kv: ArchiveKv,
+  noticeId: number,
+  dimensions: { width: number; height: number },
+  now: Date = new Date()
+): Promise<boolean> {
+  try {
+    const key = archiveKey(noticeId);
+    const record = await kv.get<ArchivedSundayEvent>(key, 'json');
+    if (!record?.notice?.imageUrl || record.notice.imageWidth) return false;
+    const ageMs = now.getTime() - Date.parse(record.refreshedAt);
+    if (Number.isFinite(ageMs) && ageMs >= ARCHIVE_MAX_AGE_MS) return false;
+    const ttl = Number.isFinite(ageMs)
+      ? Math.min(ARCHIVE_TTL_SECONDS, Math.max(1, Math.floor((ARCHIVE_MAX_AGE_MS - Math.max(0, ageMs)) / 1000)))
+      : ARCHIVE_TTL_SECONDS;
+    const updated: ArchivedSundayEvent = {
+      ...record,
+      notice: { ...record.notice, imageWidth: dimensions.width, imageHeight: dimensions.height },
+    };
+    await kv.put(key, JSON.stringify(updated), { expirationTtl: ttl });
+    return true;
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: 'archive_image_size_backfill_failed',
+      noticeId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    return false;
+  }
+}
+
 export async function listArchivedNotices(
   kv: ArchiveKv,
   now: Date = new Date()

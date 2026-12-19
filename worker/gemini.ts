@@ -2,14 +2,18 @@ import { sanitizeUrl } from './nexon.ts';
 import type { SundayEventNotice } from './nexon.ts';
 
 export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-export const GEMINI_DEFAULT_MODEL = 'gemini-4-hydrogen';
+export const GEMINI_DEFAULT_MODEL = 'gemini-helium';
+// 무료 티어(Free tier)에서 호출 가능한 모델만 설정해야 한다 (gemini-4-neon, gemini-4-carbon 등 유료 전용 모델 제외).
 // 모델 한도(쿼터/레이트리밋) 메시지를 받으면 바로 다음 모델로 폴백한다.
-// 한도 외 오류(5xx·타임아웃·네트워크·파싱 실패)도 같은 모델에서 재시도까지 모두 실패하면 다음 모델로 넘어간다.
-// GEMINI_MODEL로 시작 모델을 바꾸면 그 모델부터 체인 끝까지 시도한다.
+// 인증/권한 오류(401/403)는 재시도·폴백 없이 즉시 실패하고, 그 외 비재시도 4xx(400/404 등)는
+// 같은 모델 재시도 없이 바로 다음 모델로 폴백한다.
+// 일시 오류(408·5xx·타임아웃·네트워크·파싱 실패)도 같은 모델에서 재시도까지 모두 실패하면 다음 모델로 넘어간다.
+// GEMINI_MODEL로 시작 모델을 바꾸면(무료 티어 가능 모델만 지정) 그 모델부터 체인 끝까지 시도한다.
 export const GEMINI_MODEL_CHAIN = [
   GEMINI_DEFAULT_MODEL,
-  'gemini-4-neon',
-  'gemini-4-carbon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
 ] as const;
 export const GEMINI_FETCH_TIMEOUT_MS = 60_000;
 export const GEMINI_IMAGE_HEAD_TIMEOUT_MS = 10_000;
@@ -302,14 +306,15 @@ export async function summarizeSundayNoticeWithDiagnostics(
     const maxAttempts = GEMINI_OTHER_ERROR_RETRIES + 1;
     const limitedModels: Array<{ model: string; status: number }> = [];
     let lastLimit: { model: string; status: number; detail: string } | null = null;
-    // 한도 외 오류로 재시도까지 모두 실패한 모델들. 다음 모델로 넘어가되, 마지막 모델의 실패는 그대로 돌려준다.
+    // 한도 외 오류로 재시도까지 모두 실패한 모델들. 모든 모델이 끝난 뒤 사유를 합쳐 돌려준다.
     const failedModels: Array<{ model: string; code: GeminiSummaryFailureCode; status?: number }> = [];
+    let lastFailure: GeminiSummaryFailure | null = null;
     const modelsTried: string[] = [];
 
     for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
       const model = models[modelIndex]!;
       const nextModel = models[modelIndex + 1] ?? null;
-      let lastFailure: GeminiSummaryFailure | null = null;
+      lastFailure = null;
       modelsTried.push(model);
       const body = {
         model,
@@ -438,6 +443,12 @@ export async function summarizeSundayNoticeWithDiagnostics(
           break;
         }
 
+        // 401/403(인증·권한)은 다른 모델로 넘어가도 해결되지 않으므로 재시도·폴백 없이 즉시 실패한다.
+        // 400/404 등 그 외 비재시도 4xx(408 제외)는 같은 모델 재시도 없이 즉시 다음 모델로 폴백한다.
+        const isAuthError = res.status === 401 || res.status === 403;
+        const isNonRetryableClientError =
+          res.status >= 400 && res.status < 500 && res.status !== 408;
+        const shouldRetryHttp = !isNonRetryableClientError && willRetry;
         console.error(
           JSON.stringify({
             message: 'gemini_summary_failed',
@@ -445,11 +456,28 @@ export async function summarizeSundayNoticeWithDiagnostics(
             model,
             status: res.status,
             attempt,
-            willRetry,
+            willRetry: shouldRetryHttp,
             detail,
           })
         );
-        if (!willRetry) {
+        if (isAuthError) {
+          return {
+            summary: null,
+            failure: {
+              code: 'http_error',
+              model,
+              status: res.status,
+              attempts: attempt,
+              modelsTried: [...modelsTried],
+              detail,
+              message: withModelsTried(
+                `${model} 인증/권한 오류 (HTTP ${res.status}, ${attempt}회 시도)${detail ? `: ${detail}` : ''}`,
+                modelsTried
+              ),
+            },
+          };
+        }
+        if (!shouldRetryHttp) {
           failedModels.push({ model, code: 'http_error', status: res.status });
           lastFailure = {
             code: 'http_error',
@@ -468,9 +496,7 @@ export async function summarizeSundayNoticeWithDiagnostics(
         await waitMs(retryDelayMs);
       }
 
-      if (lastFailure) {
-        // 이 모델은 한도 외 오류로 더 시도할 수 없다. 마지막 모델이 아니면 다음 모델로 넘어간다.
-        if (!nextModel) return { summary: null, failure: lastFailure };
+      if (lastFailure && nextModel) {
         console.error(
           JSON.stringify({
             message: 'gemini_summary_model_fallback',
@@ -484,24 +510,39 @@ export async function summarizeSundayNoticeWithDiagnostics(
       }
     }
 
+    if (limitedModels.length === 0 && lastFailure) {
+      return { summary: null, failure: lastFailure };
+    }
+
     const triedSummary = limitedModels.map((item) => `${item.model}=${item.status}`).join(', ');
     const failedSummary = failedModels
       .map((item) => `${item.model}(${item.code}${item.status ? ` ${item.status}` : ''})`)
       .join(', ');
-    const lastDetail = lastLimit?.detail ? ` 마지막 응답: ${lastLimit.detail}` : '';
+    const lastDetailValue = lastFailure?.detail ?? lastLimit?.detail;
+    const lastDetail = lastDetailValue ? ` 마지막 응답: ${lastDetailValue}` : '';
     return {
       summary: null,
-      failure: {
-        code: 'model_limit_exhausted',
-        model: lastLimit?.model,
-        status: lastLimit?.status,
-        detail: lastLimit?.detail,
-        modelsTried: [...modelsTried],
-        // 앞선 모델이 한도 외 오류로 실패한 경우에만 그 사실을 함께 적는다.
-        message: failedSummary
-          ? `모든 Gemini 모델이 실패했습니다 (한도/할당량 초과: ${triedSummary} / 오류: ${failedSummary}).${lastDetail}`
-          : `모든 Gemini 모델이 한도/할당량 초과로 실패했습니다 (${triedSummary}).${lastDetail}`,
-      },
+      failure: lastFailure
+        ? {
+            code: lastFailure.code,
+            model: lastFailure.model,
+            status: lastFailure.status,
+            attempts: lastFailure.attempts,
+            detail: lastFailure.detail,
+            modelsTried: [...modelsTried],
+            message: `모든 Gemini 모델이 실패했습니다 (한도/할당량 초과: ${triedSummary} / 오류: ${failedSummary}).${lastDetail}`,
+          }
+        : {
+            code: 'model_limit_exhausted',
+            model: lastLimit?.model,
+            status: lastLimit?.status,
+            detail: lastLimit?.detail,
+            modelsTried: [...modelsTried],
+            // 앞선 모델이 한도 외 오류로 실패한 경우에만 그 사실을 함께 적는다.
+            message: failedSummary
+              ? `모든 Gemini 모델이 실패했습니다 (한도/할당량 초과: ${triedSummary} / 오류: ${failedSummary}).${lastDetail}`
+              : `모든 Gemini 모델이 한도/할당량 초과로 실패했습니다 (${triedSummary}).${lastDetail}`,
+          },
     };
   } catch (err) {
     const errorText = err instanceof Error ? err.message : String(err);

@@ -13,7 +13,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { refreshDueArchivedNotices } from '../worker/archive.ts';
+import { backfillArchivedNoticeImageSize, refreshDueArchivedNotices } from '../worker/archive.ts';
 import { probeImageDimensions } from '../worker/image-size.ts';
 import { createNoticeSanitizer } from './sanitize-notice.mjs';
 import {
@@ -185,7 +185,7 @@ export function createRemoteKvStore(options = {}) {
 
 // 크기 저장 기능 이전에 받아온 진행 중 공지는 넥슨 조회를 멈춘 사이라 크기를 못 채운다.
 // 대표 이미지만 1회 조회해 캐시 공지에 덧붙인다. 본문과 fetchedAt 은 그대로라 수정 감지·푸시에 영향이 없다.
-export async function backfillActiveNoticeImageSize(kv, cached, fetchImpl = fetch) {
+export async function backfillActiveNoticeImageSize(kv, cached, fetchImpl = fetch, now = new Date()) {
   const notice = cached?.notice;
   if (!notice?.imageUrl || notice.imageWidth) return false;
   const size = await probeImageDimensions(notice.imageUrl, fetchImpl);
@@ -198,6 +198,7 @@ export async function backfillActiveNoticeImageSize(kv, cached, fetchImpl = fetc
     }),
     { expirationTtl: KV_TTL_SECONDS }
   );
+  await backfillArchivedNoticeImageSize(kv, notice.noticeId, size, now);
   console.log(
     JSON.stringify({
       message: 'active_notice_image_size_backfilled',
@@ -244,7 +245,7 @@ export async function runScheduledSyncJob({
         dateEventEnd: cached.notice.dateEventEnd,
       })
     );
-    if (probeImage) await backfillActiveNoticeImageSize(kv, cached, fetchImpl);
+    if (probeImage) await backfillActiveNoticeImageSize(kv, cached, fetchImpl, now);
     await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl, postProcess);
     return {
       scheduled: { action: 'skipped_active_notice', attempts: state?.attempts ?? 0 },
@@ -254,6 +255,8 @@ export async function runScheduledSyncJob({
   }
 
   const scheduled = await runScheduledSync(kv, apiKey, now, fetchImpl, syncOptions);
+  // 평일 일일 4회 시도가 모두 소진된(skipped_exhausted) 뒤에도 수동 workflow_dispatch로
+  // 복구할 수 있도록 주기 갱신(runPeriodicRefresh) 경로는 열어 둔다.
   const periodic =
     scheduled.action === 'skipped_success' || scheduled.action === 'skipped_exhausted'
       ? await runPeriodicRefresh(kv, apiKey, now, fetchImpl, syncOptions)

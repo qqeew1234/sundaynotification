@@ -170,7 +170,7 @@ export function sanitizeNoticeHtml(html: string): string {
 
   // 본문 이미지 성능 정책: 첫 이미지는 LCP 후보로 우선 로드, 나머지는 lazy 로딩
   let imgIndex = 0;
-  return sanitized.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+  return sanitized.replace(/<img\b([^>]*?)(\s*\/?)>/gi, (match, attrs: string, close: string) => {
     let extra = '';
     if (imgIndex === 0) {
       if (!/\bfetchpriority\s*=/i.test(attrs)) extra += ' fetchpriority="high"';
@@ -179,7 +179,7 @@ export function sanitizeNoticeHtml(html: string): string {
     }
     if (!/\bdecoding\s*=/i.test(attrs)) extra += ' decoding="async"';
     imgIndex++;
-    return extra ? `<img${attrs}${extra}>` : match;
+    return extra ? `<img${attrs}${extra}${close}>` : match;
   });
 }
 
@@ -202,7 +202,7 @@ export function withLeadImageSize(
     return html;
   }
   let seen = false;
-  return html.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+  return html.replace(/<img\b([^>]*?)(\s*\/?)>/gi, (match, attrs: string, close: string) => {
     if (seen) return match;
     seen = true;
     const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
@@ -211,7 +211,7 @@ export function withLeadImageSize(
     let next = attrs;
     if (!/\bwidth\s*=/i.test(attrs)) next += ` width="${imageWidth}"`;
     if (!/\bheight\s*=/i.test(attrs)) next += ` height="${imageHeight}"`;
-    return next === attrs ? match : `<img${next}>`;
+    return next === attrs ? match : `<img${next}${close}>`;
   });
 }
 

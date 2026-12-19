@@ -406,18 +406,20 @@ test('모달 포커스 관리: 두 모달 모두 네이티브 <dialog> + 공용 
     assert.match(src, /onKeyDown=\{\w+\.onKeyDown\}/);
     assert.doesNotMatch(src, /addEventListener\('keydown'/, name);
   }
-  // 알림 모달: 열릴 당시 트리거(종 버튼)로 포커스 복귀
+  // 알림 모달: 열릴 당시 트리거(종 버튼)로 포커스 복귀, 모달 트리거에 aria-pressed 중복 없음
   assert.match(header, /returnFocusTo: pushButtonRef/);
   assert.match(header, /aria-label="썬데이 메이플 알림 안내"/);
+  assert.doesNotMatch(header, /aria-pressed=/);
   assert.match(modal, /aria-labelledby="install-guide-title"/);
 
-  // 훅: 열릴 때 첫 포커스 가능 요소로 이동, Escape·닫기는 close() 하나로, 닫히면 트리거로 복귀
+  // 훅: 열릴 때 첫 포커스 가능 요소로 이동, Escape·닫기는 close() 하나로, onNativeClose도 포커스 복귀
   const hook = await readFile(new URL('../src/hooks/useModalDialog.ts', import.meta.url), 'utf8');
   assert.match(hook, /dialog\.showModal\(\)/);
   assert.match(hook, /\(first \?\? dialog\)\.focus\(/);
   assert.match(hook, /if \(event\.key === 'Escape'\) close\(\)/);
   assert.match(hook, /if \(!open \|\| !dialog \|\| dialog\.open\) return;/);
   assert.match(hook, /target\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(hook, /onNativeClose = useCallback\(\(\) => \{\s*onCloseRef\.current\(\);\s*restoreFocus\(\);/);
 });
 
 test('index.html apple-touch-icon: 투명 favicon이 아닌 배경이 채워진 아이콘을 가리킴', async () => {
@@ -648,6 +650,12 @@ test('withLeadImageSize: 대표 이미지에 저장된 크기를 width/height �
     withLeadImageSize(entity, { imageUrl: 'https://cdn.example.com/a.png?x=1&y=2', imageWidth: 3, imageHeight: 4 }),
     '<img src="https://cdn.example.com/a.png?x=1&amp;y=2" width="3" height="4">'
   );
+  // 자체 닫힘 <img ... /> 에서는 "/" 앞에 width/height 를 넣는다
+  const selfClosing = '<img src="https://cdn.example.com/sunday.png" />';
+  assert.equal(
+    withLeadImageSize(selfClosing, { imageUrl: 'https://cdn.example.com/sunday.png', imageWidth: 876, imageHeight: 2339 }),
+    '<img src="https://cdn.example.com/sunday.png" width="876" height="2339" />'
+  );
 });
 
 test('보안 헤더·외부 리소스: CORP, 포스터 서버 preconnect, Pretendard SRI, og:site_name', async () => {
@@ -852,6 +860,15 @@ test('isSyncStale: 캐시 없음·파싱 불가는 true, 마지막 동기화 30�
   const resynced = { ...active, fetchedAt: '2026-12-22T00:07:00.000Z' };
   assert.equal(isSyncStale(resynced, t('2026-12-23T06:07:00.000Z')), false);
   assert.equal(isSyncStale(resynced, t('2026-12-23T06:07:01.000Z')), true);
+
+  // 진행 중 공지라도 AI 요약 보류 중(summaryPendingSince)이면 종료 시각 유예 없이 마지막 동기화 시각 기준
+  const pendingActive = {
+    ...active,
+    fetchedAt: '2026-12-18T00:07:00.000Z',
+    summaryPendingSince: '2026-12-18T00:07:00.000Z',
+  };
+  assert.equal(isSyncStale(pendingActive, t('2026-12-19T06:07:00.000Z')), false);
+  assert.equal(isSyncStale(pendingActive, t('2026-12-19T06:07:01.000Z')), true);
 });
 
 test('/api/health stale: 최근 동기화·진행 중 공지는 false, 종료 후 방치된 캐시는 true (HTTP 200 유지)', async () => {
@@ -1242,6 +1259,30 @@ test('구독 수 상한: 상한 넘으면 거부, 동일 구독 재등록은 쓰
   const drifted = createCountingKv({ [PUSH_SUB_COUNT_KEY]: { count: 2 }, 'push:sub:1': stored });
   assert.equal((await saveSubscription(drifted.kv, subFor('c'), now, { maxSubscriptions: 2 })).outcome, 'created');
   assert.equal((await drifted.kv.get<{ count: number }>(PUSH_SUB_COUNT_KEY, 'json'))?.count, 2);
+
+  // 카운터 키가 없는 상태에서 이미 상한 도달 시 카운터를 실제 수로 동기화해 반복 list 를 막는다.
+  const uncountedFull = createCountingKv({
+    'push:sub:1': stored,
+    'push:sub:2': { ...stored, endpoint: subFor('2').endpoint },
+  });
+  assert.equal(
+    (await saveSubscription(uncountedFull.kv, subFor('c'), now, { maxSubscriptions: 2 })).outcome,
+    'limit_reached'
+  );
+  assert.equal((await uncountedFull.kv.get<{ count: number }>(PUSH_SUB_COUNT_KEY, 'json'))?.count, 2);
+
+  // 동시 구독으로 단일 키(카운터) 쓰기가 실패(KV 429 등)해도 구독 등록 자체는 성공한다.
+  const baseKv = createCountingKv();
+  const flakyCounterKv = {
+    ...baseKv.kv,
+    async put(key: string, value: string, options?: { expirationTtl?: number }) {
+      if (key === PUSH_SUB_COUNT_KEY) throw new Error('429 too many writes to single key');
+      await baseKv.kv.put(key, value, options);
+    },
+  };
+  const savedDespiteCounterError = await saveSubscription(flakyCounterKv, subFor('burst'), now);
+  assert.equal(savedDespiteCounterError.outcome, 'created');
+  assert.ok(await baseKv.kv.get(savedDespiteCounterError.key, 'json'));
 
   assert.equal(resolveMaxSubscriptions(undefined), DEFAULT_MAX_PUSH_SUBSCRIPTIONS);
   assert.equal(resolveMaxSubscriptions('120'), 120);

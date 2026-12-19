@@ -27,6 +27,7 @@ export interface ModalDialogController {
 export function useModalDialog({ open, onClose, returnFocusTo }: ModalDialogOptions): ModalDialogController {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const focusRestoredRef = useRef(false);
   // 최신 콜백·복귀 대상을 ref에 두어 이펙트를 다시 실행하지 않는다.
   const onCloseRef = useRef(onClose);
   const returnFocusRef = useRef(returnFocusTo);
@@ -35,6 +36,13 @@ export function useModalDialog({ open, onClose, returnFocusTo }: ModalDialogOpti
     returnFocusRef.current = returnFocusTo;
   });
 
+  const restoreFocus = useCallback(() => {
+    if (focusRestoredRef.current) return;
+    focusRestoredRef.current = true;
+    const target = returnFocusRef.current?.current ?? previouslyFocused.current;
+    target?.focus({ preventScroll: true });
+  }, []);
+
   const close = useCallback(() => {
     const dialog = dialogRef.current;
     if (dialog?.open) {
@@ -42,14 +50,14 @@ export function useModalDialog({ open, onClose, returnFocusTo }: ModalDialogOpti
       else dialog.removeAttribute('open');
     }
     onCloseRef.current();
-    const target = returnFocusRef.current?.current ?? previouslyFocused.current;
-    target?.focus({ preventScroll: true });
-  }, []);
+    restoreFocus();
+  }, [restoreFocus]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     // StrictMode 등으로 이펙트가 다시 실행돼도 이미 열린 모달은 건드리지 않는다.
     if (!open || !dialog || dialog.open) return;
+    focusRestoredRef.current = false;
     previouslyFocused.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (typeof dialog.showModal === 'function') {
@@ -73,7 +81,8 @@ export function useModalDialog({ open, onClose, returnFocusTo }: ModalDialogOpti
 
   const onNativeClose = useCallback(() => {
     onCloseRef.current();
-  }, []);
+    restoreFocus();
+  }, [restoreFocus]);
 
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDialogElement>) => {
     if (event.key !== 'Tab') return;

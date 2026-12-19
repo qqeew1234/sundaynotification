@@ -59,7 +59,7 @@ curl https://sundaynotification.yunyun.page/api/health
 ```
 
 - `lastSyncAt`은 러너가 마지막으로 넥슨 원본을 동기화한 시각(UTC)입니다. `summaryPending`은 AI 요약을 아직 확보하지 못한 공지라는 뜻이고, `summaryPendingSince`는 그 상태가 시작된 시각입니다.
-- `stale`은 러너 정체 감지용입니다. 캐시가 없거나, **마지막 동기화 시각과 이번 주 공지 종료 시각 중 늦은 쪽**에서 30시간이 지났으면 `true`입니다. 공지 종료 시각을 기준에 넣는 이유는 러너가 이번 주 공지를 받아온 뒤 일요일 종료까지 갱신을 멈추기 때문입니다(그동안 `lastSyncAt`이 며칠 전 값으로 남는 것은 정상입니다).
+- `stale`은 러너 정체 감지용입니다. 캐시가 없거나, **마지막 동기화 시각과 이번 주 공지 종료 시각 중 늦은 쪽**에서 30시간이 지났으면 `true`입니다. 공지 종료 시각을 기준에 넣는 이유는 러너가 이번 주 공지를 받아온 뒤 일요일 종료까지 갱신을 멈추기 때문입니다(그동안 `lastSyncAt`이 며칠 전 값으로 남는 것은 정상입니다). 단, AI 요약이 보류 중(`summaryPendingSince` 존재)일 때는 러너가 계속 재시도해야 하므로 종료 시각 유예를 두지 않고 마지막 동기화 시각 기준으로 판정합니다.
 - `/api/health`는 정체 여부와 관계없이 항상 HTTP 200입니다. 따라서 외부 업타임 모니터에는 HTTP 상태 감시만으로는 미발화·정체를 알 수 없으니 본문 검사 규칙(예: 본문에 `"stale":false`가 없으면 알림)을 함께 걸어야 합니다.
 
 ### 최신 썬데이 공지 (`GET /api/sunday-event`)
@@ -129,7 +129,7 @@ curl https://sundaynotification.yunyun.page/sitemap.xml
 
 GitHub Actions schedule이 한국 시각 매일 09~12시(매 시 07분, `7 0-3 * * *` UTC)에만 `scripts/scheduled-sync.mjs`를 실행합니다. 정각(00분)을 피한 것은 GitHub Actions schedule이 매 시 정각에 지연이 가장 심하고 큐에 밀린 실행은 드랍될 수도 있기 때문입니다. 러너가 넥슨 조회·Gemini 요약·푸시 발송까지 수행한 뒤 wrangler CLI(`kv bulk put`/`kv bulk delete`)로 Cloudflare KV에 직접 기록하므로, Worker에는 동기화 HTTP 엔드포인트가 없습니다(구 `POST /internal/sync`는 404). Worker 런타임은 KV 읽기 전용으로, 방문자 요청 시 넥슨/제미니를 호출하거나 캐시를 쓰지 않고 기록된 캐시만 서빙합니다(캐시가 없으면 503). 전용 시크릿 `SYNC_SECRET`도 폐기돼 Cloudflare/GitHub 어디에도 없습니다.
 
-스크립트는 옛 엔드포인트와 같은 순서로 실행합니다: `runScheduledSync`(당일 1회 동기화) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도하고, 이번 주 공지를 받아오면 일요일(이벤트 종료)까지 앞 두 단계를 건너뜁니다. 사진/본문 정보는 AI 요약과 별개로 수신 즉시 KV·아카이브에 기록되며, 요약은 병행 실행됩니다. 한쪽만 실패해도 전체 실패로 보고해 GitHub Actions UI에 실패가 노출됩니다. 실패 시 실행 화면의 오류 어노테이션(`::error`)과 Step Summary에 실패한 단계·시도 횟수·원인(예: `예약 동기화 실패 (시도 4회): ai_summary_unavailable: gemini-4-hydrogen 요청 실패 (HTTP 503, 4회 시도): overloaded`)이 표시되고, 같은 원인이 KV 동기화 상태 `lastError`에도 남습니다.
+스크립트는 옛 엔드포인트와 같은 순서로 실행합니다: `runScheduledSync`(당일 1회 동기화) → `runPeriodicRefresh`(캐시 15분 stale 시 재조회) → `refreshDueArchivedNotices`(25일 경과 아카이브). 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도하고, 이번 주 공지를 받아오면 일요일(이벤트 종료)까지 앞 두 단계를 건너뜁니다. 사진/본문 정보는 AI 요약과 별개로 수신 즉시 KV·아카이브에 기록되며, 요약은 병행 실행됩니다. 한쪽만 실패해도 전체 실패로 보고해 GitHub Actions UI에 실패가 노출됩니다. 실패 시 실행 화면의 오류 어노테이션(`::error`)과 Step Summary에 실패한 단계·시도 횟수·원인(예: `예약 동기화 실패 (시도 4회): ai_summary_unavailable: gemini-helium 요청 실패 (HTTP 503, 4회 시도): overloaded`)이 표시되고, 같은 원인이 KV 동기화 상태 `lastError`에도 남습니다.
 
 ```json
 {"status":"ok","scheduled":{"action":"skipped_success","attempts":1},"periodic":{"action":"skipped_fresh"}}
@@ -146,7 +146,7 @@ npm run sync:scheduled
 
 러너는 새 공지를 받아올 때 두 가지 후처리를 더 합니다. 이중 본문 새니타이즈는 아직 파서로 정리하지 않은 기존 공지에 소급 적용하지 않습니다. 본문을 다시 쓰면 수정 감지가 본문 변경으로 오판해 구독자에게 중복 수정 푸시를 보낼 수 있기 때문입니다.
 
-- **대표 이미지 크기 저장**: 이미지 서버에서 첫 64KB만 Range로 받아 헤더를 읽고(`worker/image-size.ts`, PNG·JPEG·GIF·WebP), `imageWidth`·`imageHeight`를 공지 필드로 저장합니다. 화면은 이 값으로 대표 이미지의 `width`/`height` 속성을 그려 로드 중 레이아웃이 밀리지 않게 합니다. 포스터 비율이 공지마다 달라(2.5~5.4) 고정 `aspect-ratio`로 추정하지 않고 실측값만 씁니다. 이 기능 저장 이전에 받아온 공지는 크기가 비어 있는데, 진행 중인 이번 주 공지는 다음 스케줄 실행 때 이미지만 1회 조회해 캐시에 덧붙이고(본문·`fetchedAt`은 그대로), 아카이브 공지는 25일 갱신 때 채웁니다.
+- **대표 이미지 크기 저장**: 이미지 서버에서 첫 64KB만 Range로 받아 헤더를 읽고(`worker/image-size.ts`, PNG·JPEG·GIF·WebP), `imageWidth`·`imageHeight`를 공지 필드로 저장합니다. 화면은 이 값으로 대표 이미지의 `width`/`height` 속성을 그려 로드 중 레이아웃이 밀리지 않게 합니다. 포스터 비율이 공지마다 달라(2.5~5.4) 고정 `aspect-ratio`로 추정하지 않고 실측값만 씁니다. 이 기능 저장 이전에 받아온 공지는 크기가 비어 있는데, 진행 중인 이번 주 공지는 다음 스케줄 실행 때 이미지만 1회 조회해 캐시와 아카이브에 함께 덧붙이고(본문·`fetchedAt`은 그대로), 이미 종료된 아카이브 공지는 25일 갱신 때 채웁니다.
 - **파서 기반 본문 새니타이즈**: 정규식 필터로 정리한 본문 HTML을 실제 HTML 파서(`scripts/sanitize-notice.mjs`, DOMPurify + jsdom)로 한 번 더 걸러 정규식이 놓칠 수 있는 마크업을 제거하고 `htmlSanitized: true`를 남깁니다. jsdom은 개발 의존성이라 러너에서만 쓰이며, 불러오지 못하면 정규식 필터본으로 저장하고 경고 로그(`notice_sanitizer_unavailable`)를 남깁니다. 화면단 DOMPurify 방어는 그대로 유지됩니다.
 
 ### 푸시 구독 (`POST /api/push/subscribe`)
@@ -166,7 +166,7 @@ Origin이 없으면 403, 형식이 잘못되면 400을 반환합니다. 구독 �
 구독 등록은 열려 있는 엔드포인트라 아래 제한을 둡니다 (임의 호스트로의 요청·가짜 구독 등록으로 KV 일일 쓰기 한도가 소진되는 것을 막는다).
 
 - **푸시 서비스 화이트리스트**: 엔드포인트 호스트가 `fcm.googleapis.com`(Chrome·Edge·삼성 인터넷 등), `updates.push.services.mozilla.com`(Firefox), `web.push.apple.com`(Safari·iOS 홈 화면 앱), `notify.windows.com`(Windows Edge) 중 하나여야 합니다. 그 외 호스트, 사설·링크로컬 IP(IPv6 포함), 기본 포트 외 포트, 사용자정보가 붙은 주소는 400입니다. 목록에 없는 브라우저의 푸시 서비스는 Worker 변수 `PUSH_ALLOWED_ENDPOINT_HOSTS`(쉼표 구분)로 추가합니다.
-- **구독 수 상한**: `PUSH_MAX_SUBSCRIPTIONS`(기본 500)까지만 저장하고, 가득 차면 `503`(`code: subscription_limit_reached`)을 반환합니다. 판정은 카운터 키(`push:stats:subscription-count:v1`) 1회 읽기로 끝내고 상한 근처에서만 실제 목록 수로 재집계합니다. 같은 구독 정보의 재등록은 30일 이내면 KV에 쓰지 않습니다.
+- **구독 수 상한**: `PUSH_MAX_SUBSCRIPTIONS`(기본 500)까지만 저장하고, 가득 차면 `503`(`code: subscription_limit_reached`)을 반환합니다. 판정은 카운터 키(`push:stats:subscription-count:v1`) 1회 읽기로 끝내고 상한 근처에서만 실제 목록 수로 재집계합니다(카운터가 비어 있거나 실제보다 작을 때만 재동기화). 카운터 갱신은 구독 본문을 저장한 뒤 best-effort로 수행해 동시 구독으로 KV 단일 키 쓰기 제한(초당 1회)에 걸려도 정상 구독이 실패하지 않습니다. 같은 구독 정보의 재등록은 30일 이내면 KV에 쓰지 않습니다.
 
 ### 푸시 테스트 발송 (`POST /api/push/test`)
 
@@ -181,9 +181,9 @@ npm run push:test -- --send            # 실제 발송: 먼저 대상 수를 보
 ## 자동 동기화 & Web Push 알림
 
 - **스케줄**: GitHub Actions(`.github/workflows/scheduled-sync.yml`)가 **한국 시각 매일 09~12시(매 시 07분)에만** 러너에서 `scripts/scheduled-sync.mjs`를 실행해 수집·요약·푸시 후 wrangler CLI로 KV에 직접 기록합니다(Worker HTTP 동기화 엔드포인트 없음, Worker는 KV 읽기 전용). 스크립트는 당일 1회 동기화(`runScheduledSync`, KST 날짜 기준 첫 성공 후 당일 생략)와 캐시 15분 stale 시 원본 재조회(`runPeriodicRefresh`)를 순서대로 실행하되, 이번 주 공지를 받아오면 일요일(이벤트 종료)까지 건너뛰어 갱신을 멈춥니다. GitHub Actions cron은 best-effort(지연/누락 가능)이며, 지연·누락으로 하루 동기화 창이 통째로 비면 `/api/health`의 `stale`이 `true`가 됩니다(판정 기준은 위 헬스 체크 항목 참고).
-- **재시도**: 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도합니다. Gemini 요약은 모델 한도 메시지(429/quota·`RESOURCE_EXHAUSTED` 등)를 받으면 바로 다음 모델(`gemini-4-hydrogen` → `gemini-4-neon` → `gemini-4-carbon`)로 폴백하고, 그 외 오류(5xx·타임아웃·네트워크·파싱 실패)는 10초 간격으로 3회 재시도한 뒤 그 모델도 실패하면 다음 모델로 넘어갑니다(모델별 최대 4회). 2026-12-19에는 `gemini-4-hydrogen`이 503 "high demand"를 반복했는데 한도 외 오류라 폴백하지 않아 요약·푸시가 계속 보류됐던 것이 이 보강의 계기입니다. 실패 시 기존 정상 캐시는 유지되고 다음 스케줄과 주기 갱신에서 다시 시도됩니다. 본문 수정이 감지됐지만 푸시가 보류된 경우(요약 실패 등) 수정 이력(`sunday:notice-change:v1:`)을 기준으로 다음 갱신 때 발송을 재시도합니다.
+- **재시도**: 넥슨 조회는 공지를 받아올 때까지 1분 간격으로 최대 3회 재시도합니다. Gemini 요약은 **무료 티어(Free tier)에서 호출 가능한 모델만** 사용해야 하며, 기본 폴백 체인은 `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash`입니다(유료 전용 모델 `gemini-4-neon`, `gemini-4-carbon` 등 제외). 모델 한도 메시지(429/quota·`RESOURCE_EXHAUSTED` 등)를 받으면 바로 다음 모델로 폴백하고, 인증/권한 오류(401/403)는 재시도·폴백 없이 즉시 실패합니다. 그 외 비재시도 4xx(400/404 등, 408 제외)는 같은 모델 재시도 없이 바로 다음 모델로 넘어가며, 일시 오류(408·5xx·타임아웃·네트워크·파싱 실패)는 10초 간격으로 3회 재시도한 뒤 그 모델도 실패하면 다음 모델로 넘어갑니다(모델별 최대 4회). 실패 시 기존 정상 캐시는 유지되고 다음 스케줄과 주기 갱신에서 다시 시도됩니다. 본문 수정이 감지됐지만 푸시가 보류된 경우(요약 실패 등) 수정 이력(`sunday:notice-change:v1:`)을 기준으로 다음 갱신 때 발송을 재시도합니다.
 - **즉시 푸시 발송**: 썬데이 메이플 공지와 이미지를 가져오는 즉시, 동일한 `(noticeId, imageUrl)` 조합에 대해 최초 1회만 RFC 8291 암호화 + VAPID 서명으로 구독자에게 알림(이벤트 이미지 포함)을 발송합니다. 본문만 수정된 경우 별도 수정 키(`notice-change` 해시)로 1회만 수정 푸시를 보냅니다. 만료(`404`/`410`)된 구독은 자동 정리됩니다.
-- **AI 본문 요약 (선택)**: `GEMINI_API_KEY`가 설정되어 있으면 Gemini 4 Hydrogen(`gemini-4-hydrogen`, `GEMINI_MODEL`로 변경 가능)이 본문 이미지를 읽어 핵심 혜택을 추출하고, 푸시 제목은 `{M}월 {D}일({요일}) 썬데이 메이플`이고, 본문에는 제목·기간 줄 없이 AI 요약만 실립니다. 요약은 KV(`sunday:ai-summary:v1:{noticeId}`, 30일)에 캐시해 재시도 시 재호출하지 않으며, 이미 발송한 공지여도 캐시에 요약이 없으면 OG/공유 미리보기용으로 생성하되 푸시는 중복 차단으로 다시 보내지 않습니다. Gemini가 설정된 경우 요약이 확보될 때까지 푸시를 보류하고(스케줄 동기화는 실패로 처리해 다음 시도에서 재시도), 키가 설정되지 않은 경우에는 `새로운 썬데이 메이플 이벤트가 도착했어요!` 폴백 본문으로 발송합니다. 같은 요약은 `/api/sunday-event` 응답의 `summary` 필드(최상위 + `notice.summary`, 없으면 `null`)로 내려가 공유 문구와 홈/상세 OG 미리보기(`og:description`)에도 기간 템플릿보다 우선해 쓰이며, 지난 썬데이 아카이브의 설명은 meta/OG 모두 정적 문구를 사용합니다. 공유 문구는 `{M}월 {D}일(일) 썬데이 메이플 - 일요일 요정`(날짜 없으면 `썬데이 메이플 - 일요일 요정`) + 요약 + 공유 주소의 3단 형식으로 `navigator.share`의 `text`와 클립보드에 함께 실며(`url` 분리 전달 없음, 카카오톡 `title - text` 강제 결합 방지를 위해 `title`도 넘기지 않음), 공유 주소는 홈(이번 주)이 `https://sundaynotification.yunyun.page/?notice={noticeId}`, 아카이브 상세(`/events/{noticeId}`)에서 공유하면 해당 공지의 상세 주소 `https://sundaynotification.yunyun.page/events/{noticeId}`입니다. `?notice=` 쿼리가 카카오톡 OG 캐시의 주간 갱신 키가 됩니다. 같은 제목 형식이 OG `og:title`과 문서 `<title>`에도 통일 적용됩니다.
+- **AI 본문 요약 (선택)**: `GEMINI_API_KEY`가 설정되어 있으면 무료 티어 지원 모델인 Gemini Helium(`gemini-helium`, `GEMINI_MODEL`로 변경 가능 — 반드시 무료 티어 호출 가능 모델만 지정)이 본문 이미지를 읽어 핵심 혜택을 추출하고, 실패 시 `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` 순으로 폴백합니다. 푸시 제목은 `{M}월 {D}일({요일}) 썬데이 메이플`이고, 본문에는 제목·기간 줄 없이 AI 요약만 실립니다. 요약은 KV(`sunday:ai-summary:v1:{noticeId}`, 30일)에 캐시해 재시도 시 재호출하지 않으며, 이미 발송한 공지여도 캐시에 요약이 없으면 OG/공유 미리보기용으로 생성하되 푸시는 중복 차단으로 다시 보내지 않습니다. Gemini가 설정된 경우 요약이 확보될 때까지 푸시를 보류하고(스케줄 동기화는 실패로 처리해 다음 시도에서 재시도), 키가 설정되지 않은 경우에는 `새로운 썬데이 메이플 이벤트가 도착했어요!` 폴백 본문으로 발송합니다. 같은 요약은 `/api/sunday-event` 응답의 `summary` 필드(최상위 + `notice.summary`, 없으면 `null`)로 내려가 공유 문구와 홈/상세 OG 미리보기(`og:description`)에도 기간 템플릿보다 우선해 쓰이며, 지난 썬데이 아카이브의 설명은 meta/OG 모두 정적 문구를 사용합니다. 공유 문구는 `{M}월 {D}일(일) 썬데이 메이플 - 일요일 요정`(날짜 없으면 `썬데이 메이플 - 일요일 요정`) + 요약 + 공유 주소의 3단 형식으로 `navigator.share`의 `text`와 클립보드에 함께 실며(`url` 분리 전달 없음, 카카오톡 `title - text` 강제 결합 방지를 위해 `title`도 넘기지 않음), 공유 주소는 홈(이번 주)이 `https://sundaynotification.yunyun.page/?notice={noticeId}`, 아카이브 상세(`/events/{noticeId}`)에서 공유하면 해당 공지의 상세 주소 `https://sundaynotification.yunyun.page/events/{noticeId}`입니다. `?notice=` 쿼리가 카카오톡 OG 캐시의 주간 갱신 키가 됩니다. 같은 제목 형식이 OG `og:title`과 문서 `<title>`에도 통일 적용됩니다.
 
 ## 접근성·성능·보안 헤더 메모
 
@@ -224,7 +224,7 @@ npm run dev
 API 키와 VAPID 개인키는 코드에 두지 않고 GitHub Repository Secrets로 관리합니다. Worker 런타임은 KV 읽기 전용이라 넥슨/제미니 키가 필요 없고, 배포 시 GitHub Actions(`.github/workflows/deploy.yml`)는 `VAPID_PRIVATE_KEY`만 Worker secret으로 동기화합니다. 넥슨/제미니 키는 스케줄 동기화 러너(`scheduled-sync.yml`)가 사용합니다.
 
 - **GitHub Secrets**: `CLOUDFLARE_API_TOKEN`, `NEXON_API_KEY`, `GEMINI_API_KEY`, `VAPID_PRIVATE_KEY` (넥슨/제미니 키는 러너 동기화 스크립트가, VAPID 개인키는 러너 푸시 발송과 Worker가 사용합니다. 동기화 전용 `SYNC_SECRET`은 폐기됐습니다)
-- **GitHub Variables**: `CLOUDFLARE_ACCOUNT_ID`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` (`GEMINI_MODEL`은 러너 환경변수로 변경 가능)
+- **GitHub Variables**: `CLOUDFLARE_ACCOUNT_ID`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT` (`GEMINI_MODEL`은 러너 환경변수로 변경 가능하며 반드시 무료 티어에서 호출 가능한 모델만 지정)
 - **Worker 선택 변수** (없으면 기본값): `PUSH_ALLOWED_ENDPOINT_HOSTS`(허용 푸시 서비스 호스트 추가, 쉼표 구분), `PUSH_MAX_SUBSCRIPTIONS`(구독 수 상한, 기본 500). `wrangler.jsonc`의 `vars`나 대시보드에서 설정합니다.
 
 수동으로 Worker 시크릿을 등록해야 할 경우:

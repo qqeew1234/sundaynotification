@@ -24,7 +24,7 @@ jobs:
   sync:
     name: Sync to Cloudflare KV via Wrangler
     runs-on: ubuntu-latest
-    # 통상 수 분이면 끝난다. 모든 요청이 타임아웃으로 실패하는 최악의 경우(Gemini 모델 3개 × 4회 × 60초 등)도
+    # 통상 수 분이면 끝난다. 모든 요청이 타임아웃으로 실패하는 최악의 경우(Gemini 모델 4개 × 4회 × 60초 등)도
     # 20분 안쪽이다. 멈춘 러너가 GitHub 기본값(6시간)동안 크레딧을 태우지 않도록 상한을 둔다.
     timeout-minutes: 45
     steps:

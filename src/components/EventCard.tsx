@@ -60,14 +60,14 @@ function escapeAttr(value: string): string {
 
 function ensureImageAlt(html: string, fallbackAlt: string): string {
   const safeAlt = escapeAttr(fallbackAlt);
-  return html.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+  return html.replace(/<img\b([^>]*?)(\s*\/?)>/gi, (match, attrs: string, close: string) => {
     if (/\balt\s*=\s*(?:"[^"]+"|'[^']+'|[^\s"'=<>`]+)/i.test(attrs)) {
       return match;
     }
     if (/\balt\s*=\s*(?:""|'')/i.test(attrs)) {
-      return `<img${attrs.replace(/\balt\s*=\s*(?:""|'')/i, `alt="${safeAlt}"`)}>`;
+      return `<img${attrs.replace(/\balt\s*=\s*(?:""|'')/i, `alt="${safeAlt}"`)}${close}>`;
     }
-    return `<img${attrs} alt="${safeAlt}">`;
+    return `<img${attrs} alt="${safeAlt}"${close}>`;
   });
 }
 

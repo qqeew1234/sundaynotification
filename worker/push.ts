@@ -313,11 +313,31 @@ function readCount(counter: unknown): number | null {
 }
 
 // 상한 미만이면 현재 구독 수, 상한에 도달했으면 null.
-async function resolveSubscriptionCount(kv: PushKvStore, maxSubscriptions: number): Promise<number | null> {
+async function resolveSubscriptionCount(
+  kv: PushKvStore,
+  maxSubscriptions: number,
+  nowIso: string
+): Promise<number | null> {
   const count = readCount(await kv.get(PUSH_SUB_COUNT_KEY, 'json'));
   if (count !== null && count < maxSubscriptions) return count;
   const actual = (await listAllSubscriptionKeys(kv)).length;
-  return actual < maxSubscriptions ? actual : null;
+  if (actual >= maxSubscriptions) {
+    // 카운터가 없거나 실제보다 작을 때만 동기화해, 이후 요청마다 목록을 반복 조회하지 않는다.
+    if (count === null || count < maxSubscriptions) {
+      try {
+        await kv.put(PUSH_SUB_COUNT_KEY, JSON.stringify({ count: actual, updatedAt: nowIso }));
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            message: 'push_sub_count_update_failed',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+    return null;
+  }
+  return actual;
 }
 
 export type SaveSubscriptionResult =
@@ -344,15 +364,15 @@ export async function saveSubscription(
     return { outcome: 'unchanged', key };
   }
 
+  let nextCount: number | null = null;
   if (!existing) {
     const count = await resolveSubscriptionCount(
       kv,
-      options.maxSubscriptions ?? DEFAULT_MAX_PUSH_SUBSCRIPTIONS
+      options.maxSubscriptions ?? DEFAULT_MAX_PUSH_SUBSCRIPTIONS,
+      nowIso
     );
     if (count === null) return { outcome: 'limit_reached', key };
-    // 카운터를 구독 기록보다 먼저 쓴다: 같은 키 쓰기 제한(KV 초당 1회)에 걸리면
-    // 구독을 만들지 않은 채 실패한다.
-    await kv.put(PUSH_SUB_COUNT_KEY, JSON.stringify({ count: count + 1, updatedAt: nowIso }));
+    nextCount = count + 1;
   }
 
   const record: StoredPushSubscription = {
@@ -362,6 +382,20 @@ export async function saveSubscription(
     updatedAt: nowIso,
   };
   await kv.put(key, JSON.stringify(record), { expirationTtl: PUSH_SUB_TTL_SECONDS });
+  // 카운터 갱신은 최선 노력: 동시 구독으로 KV 단일 키 쓰기 제한(초당 1회)에 걸려도
+  // 구독 등록 자체는 실패시키지 않고, 오차는 상한 근처의 실제 수 재집계로 바로잡는다.
+  if (nextCount !== null) {
+    try {
+      await kv.put(PUSH_SUB_COUNT_KEY, JSON.stringify({ count: nextCount, updatedAt: nowIso }));
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'push_sub_count_update_failed',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
   return { outcome: existing ? 'refreshed' : 'created', key };
 }
 

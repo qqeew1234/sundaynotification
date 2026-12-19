@@ -307,6 +307,7 @@ export const SYNC_STALE_MS = 30 * 60 * 60 * 1000;
 // 러너 정체 감지: 캐시가 없거나 마지막 동기화가 기준 시간을 넘으면 true.
 // 이번 주 공지를 받아온 뒤에는 러너가 일요일 종료까지 fetchedAt 갱신을 멈추므로,
 // 마지막 동기화 시각과 공지 종료 시각 중 늦은 쪽에서부터 잰다.
+// 단, AI 요약 보류 중(summaryPendingSince)이면 러너가 계속 재시도해야 하므로 종료 시각 유예를 두지 않는다.
 export function isSyncStale(
   cached: CachedSundayEvent | null,
   now: Date,
@@ -315,7 +316,9 @@ export function isSyncStale(
   if (!cached) return true;
   const lastSyncMs = Date.parse(cached.fetchedAt);
   if (!Number.isFinite(lastSyncMs)) return true;
-  const endMs = cached.notice?.dateEventEnd ? Date.parse(cached.notice.dateEventEnd) : Number.NaN;
+  const summaryPending = Boolean(cached.summaryPendingSince);
+  const endMs =
+    !summaryPending && cached.notice?.dateEventEnd ? Date.parse(cached.notice.dateEventEnd) : Number.NaN;
   const referenceMs = Number.isFinite(endMs) && endMs > lastSyncMs ? endMs : lastSyncMs;
   return now.getTime() - referenceMs > thresholdMs;
 }

@@ -164,7 +164,6 @@ export function Header({
                 disabled={isPushLoading}
                 aria-haspopup="dialog"
                 aria-expanded={pushGuideOpen}
-                aria-pressed={isPushSubscribed}
                 aria-label={isPushSubscribed ? '썬데이 메이플 푸시 알림 설정 열기' : '썬데이 메이플 푸시 알림 안내 열기'}
                 title="썬데이 메이플 알림 안내"
               >

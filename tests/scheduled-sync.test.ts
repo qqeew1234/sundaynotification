@@ -676,13 +676,16 @@ test('runScheduledSyncJob: 이번 주 공지를 받아왔으면 일요일 종료
   assert.equal(result.periodic.action, 'skipped_active_notice');
 });
 
-test('runScheduledSyncJob: 진행 중 공지에 이미지 크기가 없으면 이미지만 1회 조회해 캐시에 덧붙인다 (본문·fetchedAt 유지)', async () => {
+test('runScheduledSyncJob: 진행 중 공지에 이미지 크기가 없으면 이미지만 1회 조회해 캐시·아카이브에 덧붙인다 (본문·fetchedAt 유지)', async () => {
   const fetchedAt = new Date(JOB_NOW.getTime() - 3600_000).toISOString();
   const notice = {
     ...sampleNotice(1450),
     imageUrl: 'https://lwi.nexon.com/maplestory/2026/1217_sundaymaple/poster.png',
   };
-  const kv = createMockKv({ [KV_CACHE_KEY]: { fetchedAt, notice } });
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: { fetchedAt, notice },
+    'sunday:archive:v1:1450': { notice, archivedAt: fetchedAt, refreshedAt: fetchedAt },
+  });
   const png = new Uint8Array(33);
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   png.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
@@ -713,6 +716,15 @@ test('runScheduledSyncJob: 진행 중 공지에 이미지 크기가 없으면 �
   assert.equal(cached.notice.imageWidth, 876);
   assert.equal(cached.notice.imageHeight, 2339);
   assert.equal(cached.notice.contentsHtml, notice.contentsHtml);
+
+  const archived = JSON.parse(kv.map.get('sunday:archive:v1:1450') ?? 'null') as {
+    refreshedAt: string;
+    notice: SundayEventNotice;
+  };
+  assert.equal(archived.refreshedAt, fetchedAt);
+  assert.equal(archived.notice.imageWidth, 876);
+  assert.equal(archived.notice.imageHeight, 2339);
+  assert.equal(archived.notice.contentsHtml, notice.contentsHtml);
 
   // 크기가 이미 있으면 다시 조회하지 않는다
   await runScheduledSyncJob({ kv, apiKey: 'test-key', now: JOB_NOW, fetchImpl });

@@ -276,11 +276,11 @@ test('강화된 HTML sanitize', () => {
   assert.equal(out3, '<div>본문</div>');
 });
 
-test('본문 이미지 로딩 정책: 첫 이미지 fetchpriority, 이후 lazy + decoding', () => {
+test('본문 이미지 로딩 정책: 첫 이미지 fetchpriority, 이후 lazy + decoding (자체 닫힘 태그 포함)', () => {
   const out = sanitizeNoticeHtml(
-    '<img src="https://a/1.png"><img src="https://a/2.png" loading="eager"><img src="https://a/3.png">'
+    '<img src="https://a/1.png" /><img src="https://a/2.png" loading="eager"><img src="https://a/3.png">'
   );
-  assert.ok(out.includes('<img src="https://a/1.png" fetchpriority="high" decoding="async">'));
+  assert.ok(out.includes('<img src="https://a/1.png" fetchpriority="high" decoding="async" />'));
   assert.ok(out.includes('<img src="https://a/2.png" loading="eager" decoding="async">'));
   assert.ok(out.includes('<img src="https://a/3.png" loading="lazy" decoding="async">'));
 });
@@ -992,7 +992,7 @@ test('runPeriodicRefresh: Gemini 실패 시 summaryPending으로 남기고 본�
   assert.ok('error' in r1);
   assert.match(
     r1.error,
-    /^ai_summary_unavailable: gemini-4-carbon 요청 실패 \(HTTP 503, 4회 시도\): overloaded \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
+    /^ai_summary_unavailable: gemini-3\.6-flash 요청 실패 \(HTTP 503, 4회 시도\): overloaded \(시도한 모델: gemini-helium, gemini-4-hydrogen, gemini-3\.8-flash, gemini-3\.6-flash\)/
   );
   assert.equal(pushCalls, 0);
   const pendingCache = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
@@ -1109,7 +1109,7 @@ test('runPeriodicRefresh: 이미 발송한 공지의 본문만 수정(이미지 
   assert.ok('error' in r1);
   assert.match(
     r1.error,
-    /^ai_summary_unavailable: gemini-4-carbon 요청 실패 \(HTTP 500, 4회 시도\): overloaded \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
+    /^ai_summary_unavailable: gemini-3\.6-flash 요청 실패 \(HTTP 500, 4회 시도\): overloaded \(시도한 모델: gemini-helium, gemini-4-hydrogen, gemini-3\.8-flash, gemini-3\.6-flash\)/
   );
   assert.equal(pushCalls, 0);
 
