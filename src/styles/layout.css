@@ -56,6 +56,8 @@
   padding: 0 8px 0 16px;
   display: flex;
   align-items: center;
+  /* 브랜드 바와 탭 바 사이 최소한의 1px 구분선 */
+  border-bottom: 1px solid var(--glass-border-subtle);
 }
 
 .header-top-row {
@@ -210,13 +212,14 @@
   }
 }
 
-/* 언더라인 탭 (높이 40px) */
+/* 언더라인 탭 (높이 40px) — 헤더 바와 배경 명도로 구분 */
 .site-nav {
   display: flex;
   align-items: stretch;
   height: 40px;
   padding: 0 8px;
   margin: 0;
+  background: color-mix(in srgb, var(--glass-bg-subtle) 60%, transparent);
   color: var(--color-text-subtle);
   font-size: 14px;
   font-weight: 600;
