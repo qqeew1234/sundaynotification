@@ -1258,44 +1258,71 @@ body::before {
 @media (max-width: 720px) {
   .header-top-row {
     flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .brand-group,
+  .brand-link {
+    gap: 6px;
+  }
+
+  .hub-brand-img,
+  .brand-mark-img {
+    width: 24px;
+    height: 24px;
+  }
+
+  .hub-brand-divider {
+    height: 14px;
+  }
+
+  .brand-title {
+    font-size: 15px;
   }
 
   .site-nav {
     order: 3;
-    margin: 8px auto 0;
+    margin: 4px auto 0;
     gap: 2px;
+    font-size: 13px;
   }
 
   .site-nav a {
-    min-height: 44px;
-    padding: 8px 12px;
+    min-height: 34px;
+    padding: 5px 10px;
     font-size: 13px;
   }
 
   .glass-header.pill-navbar {
     height: auto;
-    min-height: 52px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    min-height: 0;
+    padding-top: 5px;
+    padding-bottom: 5px;
   }
 }
 
 @media (max-width: 520px) {
   .app-container {
-    padding: 14px 18px 0;
+    padding: 10px 4px 0;
+    gap: 14px;
   }
 
   .app-footer {
-    padding-inline: 18px;
+    padding-inline: 4px;
   }
 
   .glass-header.pill-navbar {
-    padding: 8px 10px 8px 14px;
+    padding: 5px 8px 5px 10px;
+  }
+
+  .header-actions {
+    gap: 0;
   }
 
   .header-actions .glass-btn {
-    width: 44px;
-    min-height: 44px;
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
   }
 }
 
@@ -1303,39 +1330,45 @@ body::before {
 @media (max-width: 767px) {
   .event-head {
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: 6px;
   }
 
   .event-badges {
-    gap: 6px;
+    gap: 5px;
     min-width: 0;
   }
 
   .specialist-badge {
-    padding: 4px 10px;
+    padding: 2px 8px;
     font-size: 11px;
     white-space: nowrap;
   }
 
   .event-period {
-    font-size: 13px;
+    font-size: 12px;
   }
 
   .event-head .event-actions {
     margin-left: auto;
     flex: none;
-    gap: 6px;
+    gap: 4px;
   }
 
   .event-actions .glass-btn-primary {
-    min-height: 44px;
-    padding: 8px 14px;
+    min-height: 36px;
+    height: 36px;
+    padding: 4px 12px;
+    border-radius: 8px;
+    font-size: 11.5px;
     white-space: nowrap;
   }
 
   .event-actions .glass-btn {
-    min-height: 44px;
-    padding: 8px 14px;
+    min-height: 36px;
+    height: 36px;
+    padding: 4px 12px;
+    border-radius: 8px;
+    font-size: 11.5px;
     justify-content: center;
   }
 
@@ -1349,7 +1382,7 @@ body::before {
   }
 }
 
-/* 좁은 모바일에서 날짜·버튼 라벨 압축 및 44px 터치 타깃 유지 */
+/* 좁은 모바일에서 날짜·버튼 라벨 압축, 본문 좌우 여백 축소, 이미지 거의 풀 화면 */
 @media (max-width: 600px) {
   .event-period-full,
   .event-action-label-full,
@@ -1363,14 +1396,38 @@ body::before {
   }
 
   .event-actions .glass-btn-primary {
-    padding: 8px 12px;
+    padding: 4px 10px;
   }
 
   .event-actions .glass-btn {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
+  }
+
+  .event-panel.glass-card {
+    padding: 10px 0 12px;
+    gap: 10px;
+    border-radius: 12px;
+  }
+
+  .event-head {
+    padding-inline: 10px;
+  }
+
+  .event-content {
+    padding-inline: 10px;
+  }
+
+  .event-content img {
+    /* 본문 HTML의 인라인 width:100% 를 덮어써 패널 좌우 끝까지 꽉 채운다 */
+    width: calc(100% + 20px) !important;
+    max-width: none !important;
+    margin-inline: -10px;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
   }
 }
 
