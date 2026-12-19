@@ -4,7 +4,16 @@ import { useModalDialog } from '../hooks/useModalDialog.ts';
 import { nextHeaderVisible } from '../scroll-progress.ts';
 import { IosInstallSteps } from './InstallGuideModal.tsx';
 import { PushPrivacyNote } from './PrivacyPolicy.tsx';
-import { BellIcon, BellRingIcon, CloseIcon, DownloadIcon, MoonIcon, SunIcon } from './icons.tsx';
+import {
+  ArrowLeftIcon,
+  BellIcon,
+  BellRingIcon,
+  ClockIcon,
+  CloseIcon,
+  DownloadIcon,
+  MoonIcon,
+  SunIcon,
+} from './icons.tsx';
 
 interface HeaderProps {
   isDark: boolean;
@@ -85,46 +94,65 @@ export function Header({
     </button>
   ) : null;
 
+  const isArchive = navCurrent === 'archive';
+
   return (
     <>
     <div
       ref={headerRef}
       className={`header-wrapper${floatingHidden ? ' is-floating-hidden' : ''}`}
     >
-    <header className="site-header">
+    <header className={`site-header${isArchive ? ' is-archive' : ''}`}>
       <div className="header-top-row">
-        <div className="brand-group">
-          <a
-            className="hub-brand-link"
-            href="https://yunyun.page"
-            aria-label="윤윤 서비스 허브로 이동"
-            draggable={false}
-          >
-            <img
-              src="https://yunyun.page/logo-mark.svg?v=sky"
-              alt=""
-              width={28}
-              height={28}
-              className="hub-brand-img"
-              draggable={false}
-              decoding="async"
-            />
+        {isArchive ? (
+          <a className="header-back-link" href="/" aria-label="지난 썬데이에서 홈으로 돌아가기">
+            <ArrowLeftIcon size={20} />
+            <span className="header-page-title">지난 썬데이</span>
           </a>
-          <span className="hub-brand-divider" aria-hidden="true" />
-          <a className="brand-link" href="/" draggable={false}>
-            <img
-              src="/favicon.svg"
-              alt=""
-              className="brand-mark-img"
-              width={28}
-              height={28}
+        ) : (
+          <div className="brand-group">
+            <a
+              className="hub-brand-link"
+              href="https://yunyun.page"
+              aria-label="윤윤 서비스 허브로 이동"
               draggable={false}
-            />
-            <span className="brand-title">일요일 요정</span>
-          </a>
-        </div>
+            >
+              <img
+                src="https://yunyun.page/logo-mark.svg?v=sky"
+                alt=""
+                width={28}
+                height={28}
+                className="hub-brand-img"
+                draggable={false}
+                decoding="async"
+              />
+            </a>
+            <span className="hub-brand-divider" aria-hidden="true" />
+            <a className="brand-link" href="/" draggable={false}>
+              <img
+                src="/favicon.svg"
+                alt=""
+                className="brand-mark-img"
+                width={28}
+                height={28}
+                draggable={false}
+              />
+              <span className="brand-title">일요일 요정</span>
+            </a>
+          </div>
+        )}
 
         <div className="header-actions">
+          <a
+            className={`header-archive-link${isArchive ? ' is-active' : ''}`}
+            href="/events"
+            aria-label="지난 썬데이 보기"
+            aria-current={isArchive ? 'page' : undefined}
+            title="지난 썬데이"
+          >
+            <ClockIcon size={18} />
+            <span>지난</span>
+          </a>
           {showInstallButton && onInstall && (
             <button
               type="button"
@@ -166,22 +194,6 @@ export function Header({
         </div>
       </div>
     </header>
-    <nav className="site-nav" aria-label="주요 메뉴">
-      <a
-        className={`nav-item${navCurrent === 'home' ? ' active' : ''}`}
-        href="/"
-        aria-current={navCurrent === 'home' ? 'page' : undefined}
-      >
-        이번 주 썬데이
-      </a>
-      <a
-        className={`nav-item${navCurrent === 'archive' ? ' active' : ''}`}
-        href="/events"
-        aria-current={navCurrent === 'archive' ? 'page' : undefined}
-      >
-        지난 썬데이
-      </a>
-    </nav>
     </div>
 
     {/* 헤더의 backdrop-filter/transform 스태킹 컨텍스트에서 분리해 body에 렌더링한다.

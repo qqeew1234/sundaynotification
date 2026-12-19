@@ -101,6 +101,20 @@ export const PlusIcon = ({ size }: IconProps) => (
   </Svg>
 );
 
+export const ArrowLeftIcon = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M19 12H5" />
+    <path d="m12 19-7-7 7-7" />
+  </Svg>
+);
+
+export const ClockIcon = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </Svg>
+);
+
 export const CloseIcon = ({ size }: IconProps) => (
   <Svg size={size}>
     <path d="M18 6 6 18M6 6l12 12" />
