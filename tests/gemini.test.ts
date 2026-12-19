@@ -283,7 +283,45 @@ test('summarizeSundayNotice: 5xx 등 나머지 오류는 10초 간격 3회 재�
     ),
     null
   );
-  assert.equal(calls500, 4);
+  assert.equal(calls500, 12); // 모델 3개 × (최초 1회 + 재시도 3회)
+});
+
+test('summarizeSundayNotice: 모델이 503(high demand)로 계속 실패하면 재시도 뒤 다음 모델로 폴백', async () => {
+  // 2026-12-19 운영: gemini-4-hydrogen 이 "currently experiencing high demand" 503 을 반복해
+  // 같은 모델만 4회 시도하다 실패했고 다음 모델은 시도조차 하지 않아 푸시가 보류됐다.
+  const requestedModels: string[] = [];
+  const highDemand = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    requestedModels.push(body.model);
+    if (body.model === 'gemini-4-hydrogen') {
+      return Response.json(
+        {
+          error: {
+            message: 'gemini-4-hydrogen is currently experiencing high demand, spikes in demand are usual for this model.',
+          },
+        },
+        { status: 503 }
+      );
+    }
+    return Response.json({
+      output_text: JSON.stringify({ summary: '네온 모델 요약', highlights: ['혜택'] }),
+    });
+  }) as typeof fetch;
+
+  const result = await summarizeSundayNotice(
+    { apiKey: 'k', retryDelayMs: 0 },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    highDemand
+  );
+  assert.deepEqual(result, { summary: '네온 모델 요약', highlights: ['혜택'], model: 'gemini-4-neon' });
+  assert.deepEqual(requestedModels, [
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+  ]);
 });
 
 test('isGeminiModelLimitResponse: 429/quota·RESOURCE_EXHAUSTED만 모델 한도 메시지로 판정', () => {
@@ -390,7 +428,7 @@ test('summarizeSundayNoticeWithDiagnostics: 모든 모델 한도 소진 시 원�
   assert.equal(requestedModels.length, 3);
 });
 
-test('summarizeSundayNoticeWithDiagnostics: HTTP 503 반복 실패 시 모델·상태·시도 횟수를 남긴다', async () => {
+test('summarizeSundayNoticeWithDiagnostics: HTTP 503 반복 실패 시 모든 모델을 시도하고 마지막 모델·상태·시도 횟수를 남긴다', async () => {
   const always503 = (async () => new Response('overloaded', { status: 503 })) as typeof fetch;
   const outcome = await summarizeSundayNoticeWithDiagnostics(
     { apiKey: 'k', retryDelayMs: 0 },
@@ -400,13 +438,52 @@ test('summarizeSundayNoticeWithDiagnostics: HTTP 503 반복 실패 시 모델·�
   );
   assert.equal(outcome.summary, null);
   assert.equal(outcome.failure?.code, 'http_error');
-  assert.equal(outcome.failure?.model, 'gemini-4-hydrogen');
+  assert.equal(outcome.failure?.model, 'gemini-4-carbon');
   assert.equal(outcome.failure?.status, 503);
   assert.equal(outcome.failure?.attempts, 4);
+  assert.deepEqual(outcome.failure?.modelsTried, [
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+  ]);
   assert.match(
     outcome.failure?.message ?? '',
-    /gemini-4-hydrogen 요청 실패 \(HTTP 503, 4회 시도\): overloaded/
+    /gemini-4-carbon 요청 실패 \(HTTP 503, 4회 시도\): overloaded \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
   );
+});
+
+test('summarizeSundayNoticeWithDiagnostics: 모델마다 실패 사유가 달라도 끝까지 시도하고 원인을 함께 적는다', async () => {
+  // hydrogen 한도(429) → neon 오류(503) → carbon 마지막에 한도(429)
+  const mixedLimit = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    if (body.model === 'gemini-4-hydrogen') {
+      return new Response('{"error":{"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}', {
+        status: 429,
+      });
+    }
+    if (body.model === 'gemini-4-neon') return new Response('overloaded', { status: 503 });
+    return new Response('{"error":{"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}', {
+      status: 429,
+    });
+  }) as typeof fetch;
+
+  const outcome = await summarizeSundayNoticeWithDiagnostics(
+    { apiKey: 'k', retryDelayMs: 0 },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    mixedLimit
+  );
+  assert.equal(outcome.summary, null);
+  assert.equal(outcome.failure?.code, 'model_limit_exhausted');
+  assert.equal(outcome.failure?.model, 'gemini-4-carbon');
+  assert.equal(outcome.failure?.status, 429);
+  assert.deepEqual(outcome.failure?.modelsTried, [
+    'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+  ]);
+  assert.match(outcome.failure?.message ?? '', /한도\/할당량 초과: gemini-4-hydrogen=429, gemini-4-carbon=429/);
+  assert.match(outcome.failure?.message ?? '', /오류: gemini-4-neon\(http_error 503\)/);
 });
 
 test('summarizeSundayNoticeWithDiagnostics: 타임아웃은 timeout 원인과 시도 횟수를 남긴다', async () => {
@@ -427,7 +504,7 @@ test('summarizeSundayNoticeWithDiagnostics: 타임아웃은 timeout 원인과 �
   assert.match(outcome.failure?.message ?? '', /요청 타임아웃 \(4회 시도\)/);
 });
 
-test('summarizeSundayNotice: 한도가 아닌 400 오류는 모델 폴백 대신 같은 모델로 3회 재시도', async () => {
+test('summarizeSundayNotice: 한도가 아닌 오류도 같은 모델에서 4회 실패하면 다음 모델로 넘어간다 (400은 즉시 폴백하지 않음)', async () => {
   const requestedModels: string[] = [];
   const badRequest = (async (_input: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { model: string };
@@ -435,20 +512,29 @@ test('summarizeSundayNotice: 한도가 아닌 400 오류는 모델 폴백 대신
     return new Response('invalid argument', { status: 400 });
   }) as typeof fetch;
 
-  assert.equal(
-    await summarizeSundayNotice(
-      { apiKey: 'k', retryDelayMs: 0 },
-      sundayNotice(),
-      ['https://cdn.example.com/main.png'],
-      badRequest
-    ),
-    null
+  const outcome = await summarizeSundayNoticeWithDiagnostics(
+    { apiKey: 'k', retryDelayMs: 0 },
+    sundayNotice(),
+    ['https://cdn.example.com/main.png'],
+    badRequest
   );
+  assert.equal(outcome.summary, null);
+  assert.equal(outcome.failure?.code, 'http_error');
+  assert.equal(outcome.failure?.status, 400);
+  // 모델별로 최초 1회 + 재시도 3회씩, 세 모델 순서대로
   assert.deepEqual(requestedModels, [
     'gemini-4-hydrogen',
     'gemini-4-hydrogen',
     'gemini-4-hydrogen',
     'gemini-4-hydrogen',
+    'gemini-4-neon',
+    'gemini-4-neon',
+    'gemini-4-neon',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-4-carbon',
+    'gemini-4-carbon',
+    'gemini-4-carbon',
   ]);
 });
 
@@ -635,7 +721,7 @@ test('syncSundayEventToKv(Gemini): 푸시 설정이 없어도 넥슨 수신 시�
   assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
 });
 
-test('syncSundayEventToKv(Gemini): Gemini 500이면 3회 재시도 후 동기화는 완료하되 푸시는 보류 (요약 전 발송 금지)', async () => {
+test('syncSundayEventToKv(Gemini): 모든 모델이 500이면 각 4회씩 시도 뒤 동기화는 완료하되 푸시는 보류 (요약 전 발송 금지)', async () => {
   const kv = createMockKv();
   const vapid = await generateTestVapid();
   await saveSubscription(kv, sampleSub, now);
@@ -646,7 +732,7 @@ test('syncSundayEventToKv(Gemini): Gemini 500이면 3회 재시도 후 동기화
     gemini: { apiKey: 'gemini-test-key', retryDelayMs: 0 },
   });
   assert.equal(result.notice?.noticeId, 777);
-  assert.equal(state.geminiCalls, 4); // 최초 1회 + 10초 간격 재시도 3회
+  assert.equal(state.geminiCalls, 12); // 모델 3개 × (최초 1회 + 10초 간격 재시도 3회)
   assert.equal(state.pushCalls, 0);
   assert.equal(await kv.get(aiSummaryCacheKey(777), 'json'), null);
   assert.equal(await kv.get(KV_LAST_NOTIFIED_KEY, 'json'), null);
@@ -666,16 +752,16 @@ test('runScheduledSync(Gemini): 요약 실패 시 실패 처리 후 다음 시�
   assert.equal(r1.attempts, 1);
   assert.match(
     r1.error,
-    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 500, 4회 시도\): err/
+    /^ai_summary_unavailable: gemini-4-carbon 요청 실패 \(HTTP 500, 4회 시도\): err \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
   );
-  assert.equal(state.geminiCalls, 4);
+  assert.equal(state.geminiCalls, 12);
   assert.equal(state.pushCalls, 0);
   assert.equal(await kv.get(aiSummaryCacheKey(777), 'json'), null);
 
   state.geminiStatus = 200;
   const r2 = await runScheduledSync(kv, 'nexon-k', new Date(now.getTime() + 60_000), fetchImpl, options);
   assert.deepEqual(r2, { action: 'synced', attempts: 2 });
-  assert.equal(state.geminiCalls, 5);
+  assert.equal(state.geminiCalls, 13);
   assert.equal(state.pushCalls, 1);
   assert.ok((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.summary);
   assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
@@ -710,4 +796,46 @@ test('syncSundayEventToKv(Gemini): 모델 한도 폴백 시 캐시에 실제 사
   const cached = await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json');
   assert.equal(cached?.summary, '네온 폴백 요약');
   assert.equal(cached?.model, 'gemini-4-neon');
+});
+
+test('syncSundayEventToKv(Gemini): 첫 모델이 503(high demand)로 실패하면 다음 모델 요약으로 푸시를 보낸다', async () => {
+  const kv = createMockKv();
+  const vapid = await generateTestVapid();
+  await saveSubscription(kv, sampleSub, now);
+  const state: RoutingState = { geminiCalls: 0, pushCalls: 0, headCalls: 0, geminiStatus: 200, pushStatusQueue: [] };
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('generativelanguage.googleapis.com')) {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      state.geminiCalls++;
+      if (body.model === 'gemini-4-hydrogen') {
+        return Response.json(
+          { error: { message: 'gemini-4-hydrogen is currently experiencing high demand' } },
+          { status: 503 }
+        );
+      }
+      return Response.json({
+        output_text: JSON.stringify({ summary: '네온 폴백 요약', highlights: ['혜택'] }),
+      });
+    }
+    if (url.includes('open.api.nexon.com')) {
+      if (url.includes('/detail')) return Response.json({ contents: DETAIL_CONTENTS });
+      return Response.json({ event_notice: [nexonNotice] });
+    }
+    if (init?.method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-type': 'image/png' } });
+    }
+    state.pushCalls++;
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+
+  const result = await syncSundayEventToKv(kv, 'nexon-k', now, fetchImpl, {
+    vapid,
+    gemini: { apiKey: 'gemini-test-key', retryDelayMs: 0 },
+  });
+  assert.equal(result.summary, '네온 폴백 요약');
+  assert.equal(state.geminiCalls, 5); // hydrogen 최초 1회 + 재시도 3회, neon 1회
+  assert.equal(state.pushCalls, 1);
+  assert.equal((await kv.get<CachedAiSummary>(aiSummaryCacheKey(777), 'json'))?.model, 'gemini-4-neon');
+  assert.ok((await kv.get(KV_LAST_NOTIFIED_KEY, 'json')) !== null);
 });

@@ -3,7 +3,8 @@ import type { SundayEventNotice } from './nexon.ts';
 
 export const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 export const GEMINI_DEFAULT_MODEL = 'gemini-4-hydrogen';
-// 모델 한도(쿼터/레이트리밋) 메시지를 받으면 다음 모델로 폴백한다.
+// 모델 한도(쿼터/레이트리밋) 메시지를 받으면 바로 다음 모델로 폴백한다.
+// 한도 외 오류(5xx·타임아웃·네트워크·파싱 실패)도 같은 모델에서 재시도까지 모두 실패하면 다음 모델로 넘어간다.
 // GEMINI_MODEL로 시작 모델을 바꾸면 그 모델부터 체인 끝까지 시도한다.
 export const GEMINI_MODEL_CHAIN = [
   GEMINI_DEFAULT_MODEL,
@@ -12,7 +13,7 @@ export const GEMINI_MODEL_CHAIN = [
 ] as const;
 export const GEMINI_FETCH_TIMEOUT_MS = 60_000;
 export const GEMINI_IMAGE_HEAD_TIMEOUT_MS = 10_000;
-// 모델 한도 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도한다.
+// 모델 한도 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 모델별로 10초 간격으로 3회 재시도한다.
 export const GEMINI_OTHER_ERROR_RETRIES = 3;
 export const GEMINI_RETRY_DELAY_MS = 10_000;
 export const SUMMARY_MAX_IMAGES = 5;
@@ -266,6 +267,11 @@ function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// 여러 모델을 거쳐 실패했으면 어떤 모델들을 시도했는지 메시지 끝에 붙인다.
+function withModelsTried(message: string, modelsTried: readonly string[]): string {
+  return modelsTried.length > 1 ? `${message} (시도한 모델: ${modelsTried.join(', ')})` : message;
+}
+
 export async function summarizeSundayNoticeWithDiagnostics(
   config: GeminiConfig | null | undefined,
   notice: SundayEventNotice,
@@ -296,10 +302,15 @@ export async function summarizeSundayNoticeWithDiagnostics(
     const maxAttempts = GEMINI_OTHER_ERROR_RETRIES + 1;
     const limitedModels: Array<{ model: string; status: number }> = [];
     let lastLimit: { model: string; status: number; detail: string } | null = null;
+    // 한도 외 오류로 재시도까지 모두 실패한 모델들. 다음 모델로 넘어가되, 마지막 모델의 실패는 그대로 돌려준다.
+    const failedModels: Array<{ model: string; code: GeminiSummaryFailureCode; status?: number }> = [];
+    const modelsTried: string[] = [];
 
     for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
       const model = models[modelIndex]!;
       const nextModel = models[modelIndex + 1] ?? null;
+      let lastFailure: GeminiSummaryFailure | null = null;
+      modelsTried.push(model);
       const body = {
         model,
         input,
@@ -312,10 +323,10 @@ export async function summarizeSundayNoticeWithDiagnostics(
       };
 
       // 모델 한도 메시지는 즉시 다음 모델로 폴백한다.
-      // 그 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도한다.
+      // 그 외 오류(5xx, 타임아웃, 네트워크, 파싱 실패)는 10초 간격으로 3회 재시도하고,
+      // 그래도 실패하면 다음 모델로 넘어간다 (모델별로 최대 4회).
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const willRetry = attempt < maxAttempts;
-        const modelsTried = [...limitedModels.map((item) => item.model), model];
         let res: Response;
         try {
           res = await fetchWithTimeout(
@@ -346,18 +357,21 @@ export async function summarizeSundayNoticeWithDiagnostics(
             })
           );
           if (!willRetry) {
-            return {
-              summary: null,
-              failure: {
-                code: isTimeout ? 'timeout' : 'network_error',
-                model,
-                attempts: attempt,
-                modelsTried,
-                message: isTimeout
+            const code = isTimeout ? 'timeout' : 'network_error';
+            failedModels.push({ model, code });
+            lastFailure = {
+              code,
+              model,
+              attempts: attempt,
+              modelsTried: [...modelsTried],
+              message: withModelsTried(
+                isTimeout
                   ? `${model} 요청 타임아웃 (${attempt}회 시도): ${errorText}`
                   : `${model} 네트워크 오류 (${attempt}회 시도): ${errorText}`,
-              },
+                modelsTried
+              ),
             };
+            break;
           }
           await waitMs(retryDelayMs);
           continue;
@@ -377,16 +391,18 @@ export async function summarizeSundayNoticeWithDiagnostics(
               })
             );
             if (!willRetry) {
-              return {
-                summary: null,
-                failure: {
-                  code: 'parse_failed',
-                  model,
-                  attempts: attempt,
-                  modelsTried,
-                  message: `${model} 응답에서 요약 JSON을 해석하지 못했습니다 (${attempt}회 시도).`,
-                },
+              failedModels.push({ model, code: 'parse_failed' });
+              lastFailure = {
+                code: 'parse_failed',
+                model,
+                attempts: attempt,
+                modelsTried: [...modelsTried],
+                message: withModelsTried(
+                  `${model} 응답에서 요약 JSON을 해석하지 못했습니다 (${attempt}회 시도).`,
+                  modelsTried
+                ),
               };
+              break;
             }
             await waitMs(retryDelayMs);
             continue;
@@ -434,24 +450,44 @@ export async function summarizeSundayNoticeWithDiagnostics(
           })
         );
         if (!willRetry) {
-          return {
-            summary: null,
-            failure: {
-              code: 'http_error',
-              model,
-              status: res.status,
-              attempts: attempt,
-              modelsTried,
-              detail,
-              message: `${model} 요청 실패 (HTTP ${res.status}, ${attempt}회 시도)${detail ? `: ${detail}` : ''}`,
-            },
+          failedModels.push({ model, code: 'http_error', status: res.status });
+          lastFailure = {
+            code: 'http_error',
+            model,
+            status: res.status,
+            attempts: attempt,
+            modelsTried: [...modelsTried],
+            detail,
+            message: withModelsTried(
+              `${model} 요청 실패 (HTTP ${res.status}, ${attempt}회 시도)${detail ? `: ${detail}` : ''}`,
+              modelsTried
+            ),
           };
+          break;
         }
         await waitMs(retryDelayMs);
+      }
+
+      if (lastFailure) {
+        // 이 모델은 한도 외 오류로 더 시도할 수 없다. 마지막 모델이 아니면 다음 모델로 넘어간다.
+        if (!nextModel) return { summary: null, failure: lastFailure };
+        console.error(
+          JSON.stringify({
+            message: 'gemini_summary_model_fallback',
+            noticeId: notice.noticeId,
+            model,
+            nextModel,
+            code: lastFailure.code,
+            status: lastFailure.status,
+          })
+        );
       }
     }
 
     const triedSummary = limitedModels.map((item) => `${item.model}=${item.status}`).join(', ');
+    const failedSummary = failedModels
+      .map((item) => `${item.model}(${item.code}${item.status ? ` ${item.status}` : ''})`)
+      .join(', ');
     const lastDetail = lastLimit?.detail ? ` 마지막 응답: ${lastLimit.detail}` : '';
     return {
       summary: null,
@@ -460,8 +496,11 @@ export async function summarizeSundayNoticeWithDiagnostics(
         model: lastLimit?.model,
         status: lastLimit?.status,
         detail: lastLimit?.detail,
-        modelsTried: limitedModels.map((item) => item.model),
-        message: `모든 Gemini 모델이 한도/할당량 초과로 실패했습니다 (${triedSummary}).${lastDetail}`,
+        modelsTried: [...modelsTried],
+        // 앞선 모델이 한도 외 오류로 실패한 경우에만 그 사실을 함께 적는다.
+        message: failedSummary
+          ? `모든 Gemini 모델이 실패했습니다 (한도/할당량 초과: ${triedSummary} / 오류: ${failedSummary}).${lastDetail}`
+          : `모든 Gemini 모델이 한도/할당량 초과로 실패했습니다 (${triedSummary}).${lastDetail}`,
       },
     };
   } catch (err) {

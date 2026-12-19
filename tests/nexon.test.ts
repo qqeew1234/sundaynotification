@@ -992,7 +992,7 @@ test('runPeriodicRefresh: Gemini 실패 시 summaryPending으로 남기고 본�
   assert.ok('error' in r1);
   assert.match(
     r1.error,
-    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 503, 4회 시도\): overloaded/
+    /^ai_summary_unavailable: gemini-4-carbon 요청 실패 \(HTTP 503, 4회 시도\): overloaded \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
   );
   assert.equal(pushCalls, 0);
   const pendingCache = await kv.get<CachedSundayEvent>(KV_CACHE_KEY, 'json');
@@ -1109,7 +1109,7 @@ test('runPeriodicRefresh: 이미 발송한 공지의 본문만 수정(이미지 
   assert.ok('error' in r1);
   assert.match(
     r1.error,
-    /^ai_summary_unavailable: gemini-4-hydrogen 요청 실패 \(HTTP 500, 4회 시도\): overloaded/
+    /^ai_summary_unavailable: gemini-4-carbon 요청 실패 \(HTTP 500, 4회 시도\): overloaded \(시도한 모델: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon\)/
   );
   assert.equal(pushCalls, 0);
 
