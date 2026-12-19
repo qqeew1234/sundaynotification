@@ -36,6 +36,19 @@ export function isLocalDevHost(hostname: string): boolean {
   return LOCAL_DEV_HOSTS.has(hostname.toLowerCase());
 }
 
+// 시크릿 비교: 두 값을 항상 해시해 전체 바이트를 XOR하므로, 비교 시간이
+// 시크릿 내용이나 일치하는 앞부분 길이에 따라 달라지지 않는다 (상수 시간 비교).
+export async function secretsMatch(provided: string, expected: string): Promise<boolean> {
+  const digest = async (value: string) =>
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  const [a, b] = await Promise.all([digest(provided), digest(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 export function withSecurityHeaders(response: Response, options?: { dev?: boolean }): Response {
   const headers = new Headers(response.headers);
   headers.set('Content-Security-Policy', options?.dev ? DEV_CSP_POLICY : CSP_POLICY);
@@ -44,6 +57,8 @@ export function withSecurityHeaders(response: Response, options?: { dev?: boolea
   }
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('X-Frame-Options', 'DENY');
+  // 이 사이트의 리소스는 같은 출처에서만 불러올 수 있다 (다른 사이트의 페이지에 섞여 쓰이는 것 차단)
+  headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   headers.set('X-Permitted-Cross-Domain-Policies', 'none');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');

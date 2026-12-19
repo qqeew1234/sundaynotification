@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isIosNonStandaloneDevice } from '../ios-install.ts';
 import { isStandaloneDisplay } from '../pwa-install.ts';
+import { unsubscribeEverywhere } from '../push-unsubscribe.ts';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -70,12 +71,10 @@ export function usePushNotification(showToast: (text: string) => void) {
       const existing = await reg.pushManager.getSubscription();
 
       if (existing) {
-        await fetch('/api/push/unsubscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint: existing.endpoint }),
-        });
-        await existing.unsubscribe();
+        if (!(await unsubscribeEverywhere(existing))) {
+          showToast('알림을 끄지 못했어요. 잠시 후 다시 시도해 주세요');
+          return;
+        }
         setIsSubscribed(false);
         showToast('썬데이 메이플 푸시 알림을 껐어요');
         return;

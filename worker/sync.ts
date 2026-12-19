@@ -1,9 +1,10 @@
 import {
+  applyParserSanitizer,
   extractImageUrls,
   fetchSundayEvent,
   getKstDateString,
 } from './nexon.ts';
-import type { SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
+import type { NoticePostProcessOptions, SundayEventApiResponse, SundayEventNotice } from './nexon.ts';
 import { saveArchivedNotice } from './archive.ts';
 import { isAlreadyNotified, isUpdateAlreadyNotified, notifySubscribersIfNewImage } from './push.ts';
 import type { PushKvStore, VapidConfig } from './push.ts';
@@ -22,7 +23,7 @@ export const KV_SYNC_STATE_KEY = 'sunday:sync-state:v1';
 export const AI_SUMMARY_PREFIX = 'sunday:ai-summary:v1:';
 export const AI_SUMMARY_TTL_SECONDS = 60 * 60 * 24 * 30;
 export const KV_TTL_SECONDS = 60 * 60 * 24 * 14;
-export const MAX_ATTEMPTS_PER_DAY = 4; // 한국 시각 09~12시 정각 실행 중 최대 4회(일 1회 성공 후 생략)
+export const MAX_ATTEMPTS_PER_DAY = 4; // 한국 시각 09~12시(매 시 07분) 실행 중 최대 4회(일 1회 성공 후 생략)
 // 캐시 fetchedAt이 이 시간보다 오래되면 넥슨 원본을 다시 조회해 수정본을 반영한다.
 export const NOTICE_REVALIDATE_MS = 15 * 60 * 1000;
 
@@ -98,6 +99,9 @@ export interface SyncOptions {
   throwOnDetailError?: boolean;
   // 스케줄 러너 전용: 공지를 받아올 때까지 넥슨 조회를 재시도한다.
   fetchRetry?: FetchRetryOptions;
+  // 스케줄 러너 전용(아래 둘 다 기본 꺼짐). 대표 이미지 크기 조회, 파서 기반 새니타이즈.
+  probeImage?: boolean;
+  sanitizeHtml?: (html: string) => string;
 }
 
 export function aiSummaryCacheKey(noticeId: number): string {
@@ -297,6 +301,25 @@ export function isCachedSundayEventStale(
   return !Number.isFinite(fetchedMs) || now.getTime() - fetchedMs >= thresholdMs;
 }
 
+// 하루 동기화 창(09~12시)이 슬롯 지연을 감안해도 통째로 비었음을 뜻하는 기준.
+export const SYNC_STALE_MS = 30 * 60 * 60 * 1000;
+
+// 러너 정체 감지: 캐시가 없거나 마지막 동기화가 기준 시간을 넘으면 true.
+// 이번 주 공지를 받아온 뒤에는 러너가 일요일 종료까지 fetchedAt 갱신을 멈추므로,
+// 마지막 동기화 시각과 공지 종료 시각 중 늦은 쪽에서부터 잰다.
+export function isSyncStale(
+  cached: CachedSundayEvent | null,
+  now: Date,
+  thresholdMs: number = SYNC_STALE_MS
+): boolean {
+  if (!cached) return true;
+  const lastSyncMs = Date.parse(cached.fetchedAt);
+  if (!Number.isFinite(lastSyncMs)) return true;
+  const endMs = cached.notice?.dateEventEnd ? Date.parse(cached.notice.dateEventEnd) : Number.NaN;
+  const referenceMs = Number.isFinite(endMs) && endMs > lastSyncMs ? endMs : lastSyncMs;
+  return now.getTime() - referenceMs > thresholdMs;
+}
+
 export async function readSyncState(kv: KvStore): Promise<SyncState | null> {
   try {
     const state = await kv.get<SyncState>(KV_SYNC_STATE_KEY, 'json');
@@ -396,13 +419,20 @@ async function fetchSundayEventWithRetry(
   now: Date,
   fetchImpl: typeof fetch,
   throwOnDetailError: boolean,
-  retry?: FetchRetryOptions
+  retry?: FetchRetryOptions,
+  postProcess: NoticePostProcessOptions = {}
 ): Promise<SundayEventApiResponse> {
   const attempts = Math.max(1, Math.floor(retry?.attempts ?? 1));
   const delayMs = Math.max(0, retry?.delayMs ?? 0);
   for (let attempt = 1; ; attempt++) {
     try {
-      const result = await fetchSundayEvent(apiKey, now, fetchImpl, throwOnDetailError);
+      const result = await fetchSundayEvent(
+        apiKey,
+        now,
+        fetchImpl,
+        throwOnDetailError,
+        postProcess
+      );
       if (result.notice || attempt >= attempts) return result;
       console.log(
         JSON.stringify({ message: 'nexon_notice_not_received_retry', attempt, attempts, delayMs })
@@ -435,9 +465,15 @@ async function syncSundayEventToKvInternal(
     now,
     fetchImpl,
     options?.throwOnDetailError ?? false,
-    options?.fetchRetry
+    options?.fetchRetry,
+    { probeImage: options?.probeImage }
   );
   const previousCache = await readCachedSundayEvent(kv);
+  // 러너 전용: 파서 기반 새니타이즈. 처음 저장하는 공지나 이미 정리된 공지에만 적용해,
+  // 기존 공지의 본문이 바뀐 것으로 오감지되지 않게 한다 (수정 푸시 중복 방지).
+  if (result.notice) {
+    result.notice = applyParserSanitizer(result.notice, previousCache?.notice, options?.sanitizeHtml);
+  }
   let detectedChange: NoticeChangeRecord | null = null;
   if (previousCache?.notice && result.notice) {
     try {

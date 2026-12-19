@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useModalDialog } from '../hooks/useModalDialog.ts';
 import type { InstallGuidePlatform } from '../hooks/usePwaInstall.ts';
 import { CloseIcon, DownloadIcon, MoreVerticalIcon, PlusIcon, ShareIcon } from './icons.tsx';
+import { PushPrivacyNote } from './PrivacyPolicy.tsx';
 
 // iOS(Safari·Chrome) '홈 화면에 추가' 순서. 알림 안내 모달(iOS 분기)에서도 같은 단계를 쓴다.
 export function IosInstallSteps() {
@@ -106,27 +107,23 @@ interface InstallGuideModalProps {
 
 export function InstallGuideModal({ platform, onClose }: InstallGuideModalProps) {
   const open = platform !== null;
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const modal = useModalDialog({ open, onClose });
 
   if (!platform) return null;
 
   return createPortal(
-    <div className="push-guide-backdrop" onClick={onClose}>
-      <section
-        className="push-guide ios-install-guide glass-panel-strong"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="install-guide-title"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={modal.dialogRef}
+      className="push-guide-backdrop"
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="install-guide-title"
+      onClose={modal.onNativeClose}
+      onClick={modal.onClick}
+      onKeyDown={modal.onKeyDown}
+    >
+      <section className="push-guide ios-install-guide glass-panel-strong">
         <div className="push-guide-header">
           <span className="push-guide-title" id="install-guide-title">
             앱으로 설치하기
@@ -135,7 +132,7 @@ export function InstallGuideModal({ platform, onClose }: InstallGuideModalProps)
             type="button"
             className="secret-chat-close"
             aria-label="앱 설치 안내 닫기"
-            onClick={onClose}
+            onClick={modal.close}
           >
             <CloseIcon size={16} />
           </button>
@@ -150,16 +147,17 @@ export function InstallGuideModal({ platform, onClose }: InstallGuideModalProps)
               아이폰/아이패드는 브라우저 탭에서 알림이 오지 않아요. 홈 화면에 추가한 앱으로 열어 알림을 켜 주세요.
             </p>
           )}
+          <PushPrivacyNote />
           <button
             type="button"
             className="glass-btn-primary ios-install-guide-action"
-            onClick={onClose}
+            onClick={modal.close}
           >
             확인했어요
           </button>
         </div>
       </section>
-    </div>,
+    </dialog>,
     document.body,
   );
 }

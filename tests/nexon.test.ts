@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  applyParserSanitizer,
   extractFirstImageUrl,
   extractWebNoticeContents,
   extractWebNoticeModifyTime,
@@ -13,7 +14,8 @@ import {
   sanitizeNoticeHtml,
   sanitizeUrl,
 } from '../worker/nexon.ts';
-import type { EventNotice, SundayEventNotice } from '../worker/nexon.ts';
+import type { EventNotice, SundayEventApiResponse, SundayEventNotice } from '../worker/nexon.ts';
+import { isProbeableImageUrl, parseImageDimensions, probeImageDimensions } from '../worker/image-size.ts';
 import {
   KV_LAST_NOTIFIED_KEY,
   PUSH_SUB_PREFIX,
@@ -332,6 +334,177 @@ test('validatePushSubscription 검증', () => {
   assert.equal(validatePushSubscription({ ...sampleSub, endpoint: 'http://insecure.example/push' }), null);
   assert.equal(validatePushSubscription({ ...sampleSub, endpoint: 'https://localhost/push' }), null);
   assert.equal(validatePushSubscription({ endpoint: sampleSub.endpoint, keys: { p256dh: 'bad', auth: 'bad' } }), null);
+});
+
+// ---------- 대표 이미지 크기 조회 (러너 전용) ----------
+
+function pngHeader(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+test('parseImageDimensions: PNG·GIF·JPEG·WebP(VP8/VP8L/VP8X) 헤더에서 가로·세로를 읽는다', () => {
+  assert.deepEqual(parseImageDimensions(pngHeader(876, 2339)), { width: 876, height: 2339 });
+  assert.deepEqual(parseImageDimensions(pngHeader(1, 1)), { width: 1, height: 1 });
+  assert.equal(parseImageDimensions(pngHeader(0, 10)), null); // 0 크기는 받지 않는다
+
+  const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x20, 0x03, 0x58, 0x02, 0, 0, 0, 0]);
+  assert.deepEqual(parseImageDimensions(gif), { width: 800, height: 600 });
+
+  // JPEG: APP0·DQT 세그먼트 뒤 SOF0 (높이 0x0923=2339 가 먼저, 너비 0x036C=876 이 나중)
+  const jpeg = new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+    0xff, 0xdb, 0x00, 0x05, 0, 0, 0,
+    0xff, 0xc0, 0x00, 0x11, 0x08, 0x09, 0x23, 0x03, 0x6c, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+  ]);
+  assert.deepEqual(parseImageDimensions(jpeg), { width: 876, height: 2339 });
+
+  const riff = (kind: string, payload: number[]) => {
+    const bytes = new Uint8Array(20 + payload.length);
+    bytes.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+    for (let i = 0; i < 4; i++) bytes[12 + i] = kind.charCodeAt(i);
+    bytes.set(payload, 20);
+    return bytes;
+  };
+  // VP8(손실): 프레임 태그 3바이트 + 시작 코드 9D 01 2A + 너비·높이(14비트 리틀엔디안)
+  const vp8 = riff('VP8 ', [0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x6c, 0x03, 0x23, 0x09, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(parseImageDimensions(vp8), { width: 876, height: 2339 });
+  // VP8L(무손실): 시그니처 0x2F 뒤 14비트 (너비-1=0x36B, 높이-1=0x922)
+  const vp8l = riff('VP8L', [0x2f, 0x6b, 0x83, 0x48, 0x02, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(parseImageDimensions(vp8l), { width: 876, height: 2339 });
+  // VP8X(확장): 플래그 1바이트 + 예약 3바이트 + 너비-1, 높이-1 (24비트 리틀엔디안)
+  const vp8x = riff('VP8X', [0, 0, 0, 0, 0x6b, 0x03, 0x00, 0x22, 0x09, 0x00, 0, 0, 0, 0, 0]);
+  assert.deepEqual(parseImageDimensions(vp8x), { width: 876, height: 2339 });
+
+  assert.equal(parseImageDimensions(new Uint8Array([1, 2, 3, 4])), null);
+  assert.equal(parseImageDimensions(new Uint8Array(0)), null);
+});
+
+test('probeImageDimensions: 넥슨 CDN https 주소만 Range 로 앞 64KB 조회, 그 외 주소는 조회하지 않는다', async () => {
+  assert.equal(isProbeableImageUrl('https://lwi.nexon.com/a.png'), true);
+  assert.equal(isProbeableImageUrl('https://nexon.com/a.png'), true);
+  assert.equal(isProbeableImageUrl('http://lwi.nexon.com/a.png'), false);
+  assert.equal(isProbeableImageUrl('https://lwi.nexon.com.evil.example/a.png'), false);
+  assert.equal(isProbeableImageUrl('https://cdn.example.com/a.png'), false);
+  assert.equal(isProbeableImageUrl('not a url'), false);
+
+  const calls: Array<{ url: string; range: string | null }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), range: new Headers(init?.headers).get('range') });
+    return new Response(pngHeader(876, 2339), { status: 206 });
+  }) as typeof fetch;
+
+  assert.deepEqual(await probeImageDimensions('https://lwi.nexon.com/poster.png', fetchImpl), {
+    width: 876,
+    height: 2339,
+  });
+  assert.deepEqual(calls, [{ url: 'https://lwi.nexon.com/poster.png', range: 'bytes=0-65535' }]);
+
+  // 조회 대상이 아닌 주소는 fetch 자체를 하지 않는다
+  calls.length = 0;
+  assert.equal(await probeImageDimensions('https://evil.example/a.png', fetchImpl), null);
+  assert.equal(calls.length, 0);
+
+  // 실패 응답·알 수 없는 형식·예외는 null (던지지 않는다)
+  assert.equal(
+    await probeImageDimensions(
+      'https://lwi.nexon.com/x',
+      (async () => new Response(null, { status: 404 })) as typeof fetch
+    ),
+    null
+  );
+  assert.equal(
+    await probeImageDimensions('https://lwi.nexon.com/x', (async () => new Response('junk')) as typeof fetch),
+    null
+  );
+  assert.equal(
+    await probeImageDimensions(
+      'https://lwi.nexon.com/x',
+      (async () => {
+        throw new Error('boom');
+      }) as typeof fetch
+    ),
+    null
+  );
+});
+
+test('fetchSundayEvent: probeImage 옵션을 켠 러너는 대표 이미지 크기를 공지에 싣는다 (기본은 이미지를 조회하지 않음)', async () => {
+  const detailHtml = '<p>본문</p><img src="https://lwi.nexon.com/maplestory/poster.png" alt="포스터">';
+  let imageCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/notice-event/detail')) return Response.json({ contents: detailHtml });
+    if (url.includes('open.api.nexon.com')) {
+      return Response.json({ event_notice: [notice(7, '[썬데이 메이플] 이번 주', -day, day)] });
+    }
+    if (url === 'https://lwi.nexon.com/maplestory/poster.png') {
+      imageCalls++;
+      assert.equal(new Headers(init?.headers).get('range'), 'bytes=0-65535');
+      return new Response(pngHeader(876, 2339), { status: 206 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  const probed: SundayEventApiResponse = await fetchSundayEvent('key', now, fetchImpl, false, {
+    probeImage: true,
+  });
+  assert.equal(imageCalls, 1);
+  assert.equal(probed.notice?.imageWidth, 876);
+  assert.equal(probed.notice?.imageHeight, 2339);
+  // 크기는 별도 필드로만 담는다 — 본문(contentsHtml)은 건드리지 않으므로 수정 감지에 영향이 없다
+  assert.equal(probed.notice?.contentsHtml, sanitizeNoticeHtml(detailHtml));
+
+  const plain: SundayEventApiResponse = await fetchSundayEvent('key', now, fetchImpl);
+  assert.equal(imageCalls, 1);
+  assert.equal(plain.notice?.imageWidth, undefined);
+  assert.equal(plain.notice?.contentsHtml, probed.notice?.contentsHtml);
+});
+
+// ---------- 파서 기반 새니타이즈 적용 규칙 (러너 전용) ----------
+
+test('applyParserSanitizer: 처음 저장하는 공지와 이미 정리된 공지에만 적용, 기존 정규식 필터본은 그대로 둔다', () => {
+  const marker = (html: string) => `${html}<!--parser-->`;
+  const base: SundayEventNotice = {
+    noticeId: 7,
+    title: '제목',
+    url: 'https://example.com/7',
+    imageUrl: '',
+    startAt: '2026-05-24 10:00',
+    endAt: '2026-05-24 23:59',
+    dateEventEnd: '2099-01-01T23:59:00+09:00',
+    contentsHtml: '<p>본문</p>',
+  };
+
+  // 처음 저장하는 공지(이전 캐시 없음)
+  const fresh = applyParserSanitizer(base, null, marker);
+  assert.equal(fresh.contentsHtml, '<p>본문</p><!--parser-->');
+  assert.equal(fresh.htmlSanitized, true);
+  // 다른 공지에서 넘어온 경우도 새 공지다
+  assert.equal(applyParserSanitizer(base, { noticeId: 6 }, marker).htmlSanitized, true);
+  // 이미 파서로 정리된 공지는 다시 정리한다
+  assert.equal(applyParserSanitizer(base, { noticeId: 7, htmlSanitized: true }, marker).htmlSanitized, true);
+
+  // 정규식 필터본으로 저장돼 있던 같은 공지에는 뒤늦게 적용하지 않는다
+  // (본문이 달라져 수정으로 오감지되고, 구독자에게 내용이 같은 수정 푸시가 나가는 것을 막는다)
+  const legacy = applyParserSanitizer(base, { noticeId: 7 }, marker);
+  assert.equal(legacy, base);
+  assert.equal(legacy.htmlSanitized, undefined);
+  // 새니타이저가 없으면 아무것도 하지 않는다
+  assert.equal(applyParserSanitizer(base, null, undefined), base);
+  // 빈 결과·예외는 정규식 필터본으로 폴백한다
+  assert.equal(applyParserSanitizer(base, null, () => ''), base);
+  assert.equal(
+    applyParserSanitizer(base, null, () => {
+      throw new Error('boom');
+    }),
+    base
+  );
 });
 
 test('notifySubscribersIfNewImage: 암호화 푸시 발송, 중복 방지 및 410 만료 구독 정리', async () => {

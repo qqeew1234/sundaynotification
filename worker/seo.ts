@@ -9,9 +9,16 @@ export interface PageMetadata {
   description: string;
   canonical: string;
   image?: string;
+  // 공유 미리보기 이미지의 대체 텍스트. 이미지가 공지 포스터로 바뀔 때만 채운다.
+  imageAlt?: string;
 }
 
 const ARCHIVE_PAGE_DESCRIPTION = '지난 썬데이 메이플 공지, 진행 기간과 상세 내용을 모아 확인하세요.';
+// 아카이브 목록은 공지 날짜 제목을 쓰지 않는다: 상세 페이지(/events/{id})와 제목이 겹치지 않도록 분리한다.
+const ARCHIVE_PAGE_TITLE = '지난 썬데이 아카이브 - 일요일 요정';
+const PRIVACY_PAGE_TITLE = '개인정보 처리방침 - 일요일 요정';
+const PRIVACY_PAGE_DESCRIPTION =
+  '일요일 요정의 개인정보 처리방침입니다. 웹 푸시 알림을 위한 구독 정보의 수집 목적·항목, 보관 기간, 거부 권리, 처리 위탁과 문의처를 안내합니다.';
 
 // 공유 문구 첫 줄 / OG 제목 / 문서 제목 공용 형식.
 // 날짜가 유효하면 "{M}월 {D}일({요일}) 썬데이 메이플 - 일요일 요정", 없으면 기본값.
@@ -23,7 +30,19 @@ export function sundayTitle(startAt?: string | null): string {
   return `${parsed.month}월 ${parsed.day}일(${parsed.weekday}) 썬데이 메이플 - 일요일 요정`;
 }
 
+// 포스터 이미지의 대체 텍스트: "12월 13일(일) 썬데이 메이플 이벤트 포스터"
+export function posterImageAlt(startAt?: string | null): string {
+  return `${sundayTitle(startAt).replace(/ - 일요일 요정$/, '')} 이벤트 포스터`;
+}
+
 export function pageMetadata(page: InitialPage): PageMetadata {
+  if (page.kind === 'privacy') {
+    return {
+      title: PRIVACY_PAGE_TITLE,
+      description: PRIVACY_PAGE_DESCRIPTION,
+      canonical: `${SITE_ORIGIN}/privacy`,
+    };
+  }
   // <title>/og:title 공통 제목: 대표 공지 날짜 기준 통일 형식, 없으면 기본값.
   const title = sundayTitle(featuredEventForPage(page)?.startAt);
   if (page.kind === 'event' && page.event) {
@@ -36,11 +55,12 @@ export function pageMetadata(page: InitialPage): PageMetadata {
         : `${page.event.startAt}부터 ${page.event.endAt}까지 진행하는 ${page.event.title} 이벤트 내용과 공식 공지를 확인하세요.`,
       canonical: `${SITE_ORIGIN}/events/${page.event.noticeId}`,
       image: page.event.imageUrl || undefined,
+      imageAlt: page.event.imageUrl ? posterImageAlt(page.event.startAt) : undefined,
     };
   }
   if (page.kind === 'archive') {
     return {
-      title,
+      title: ARCHIVE_PAGE_TITLE,
       description: ARCHIVE_PAGE_DESCRIPTION,
       canonical: `${SITE_ORIGIN}/events`,
     };
@@ -63,7 +83,9 @@ export function renderSeoData(page: InitialPage, canonical: string): string {
     ? page.event.title
     : page.kind === 'archive'
       ? '지난 썬데이'
-      : '일요일 요정';
+      : page.kind === 'privacy'
+        ? '개인정보 처리방침'
+        : '일요일 요정';
   const json = JSON.stringify({
     '@context': 'https://schema.org',
     '@type': 'WebPage',
@@ -95,6 +117,18 @@ export function applyMeta(html: string, page: InitialPage): string {
       .replace(/(<meta\s+property="og:image"\s+content=")[^"]*(")/i, `$1${escapeAttr(meta.image)}$2`)
       .replace(/(<meta\s+name="twitter:image"\s+content=")[^"]*(")/i, `$1${escapeAttr(meta.image)}$2`);
   }
+  if (meta.image && meta.imageAlt) {
+    // 기본 대체 텍스트(로고)는 이미지가 공지 포스터로 바뀔 때 함께 바꾼다.
+    output = output
+      .replace(
+        /(<meta\s+property="og:image:alt"\s+content=")[^"]*(")/i,
+        `$1${escapeAttr(meta.imageAlt)}$2`
+      )
+      .replace(
+        /(<meta\s+name="twitter:image:alt"\s+content=")[^"]*(")/i,
+        `$1${escapeAttr(meta.imageAlt)}$2`
+      );
+  }
   if (page.kind === 'not-found') {
     output = output.replace(/<link\s+rel="canonical"[^>]*>/i, '');
     output = output.replace('</head>', '<meta name="robots" content="noindex,follow" /></head>');
@@ -106,6 +140,7 @@ export interface OgTags {
   title: string;
   description: string;
   image?: string;
+  imageAlt?: string;
   url: string;
 }
 
@@ -137,11 +172,14 @@ export function ogTagsForPage(
 ): OgTags | null {
   const featured = featuredEventForPage(page);
   if (!featured) return null;
+  // 이미지 대체 텍스트: 목록과 상세 구분 없이 대표 공지의 날짜를 붙인다.
+  const imageAlt = featured.imageUrl ? posterImageAlt(featured.startAt) : undefined;
   if (page.kind === 'archive') {
     return {
-      title: sundayTitle(featured.startAt),
+      title: ARCHIVE_PAGE_TITLE,
       description: ARCHIVE_PAGE_DESCRIPTION,
       image: featured.imageUrl || undefined,
+      imageAlt,
       url: pageMetadata(page).canonical,
     };
   }
@@ -152,6 +190,7 @@ export function ogTagsForPage(
       ? clampOgDescription(aiText)
       : `${featured.startAt}부터 ${featured.endAt}까지 진행하는 ${featured.title} 이벤트 내용과 공식 공지를 확인하세요.`,
     image: featured.imageUrl || undefined,
+    imageAlt,
     url: pageMetadata(page).canonical,
   };
 }
@@ -193,6 +232,11 @@ export function applyOgTagsViaRewriter(response: Response, og: OgTags | null): R
       rewriter = rewriter
         .on('meta[property="og:image"]', setContent(og.image))
         .on('meta[name="twitter:image"]', setContent(og.image));
+    }
+    if (og.imageAlt) {
+      rewriter = rewriter
+        .on('meta[property="og:image:alt"]', setContent(og.imageAlt))
+        .on('meta[name="twitter:image:alt"]', setContent(og.imageAlt));
     }
     return rewriter.transform(response);
   } catch {

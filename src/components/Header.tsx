@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useModalDialog } from '../hooks/useModalDialog.ts';
 import { nextHeaderVisible } from '../scroll-progress.ts';
 import { IosInstallSteps } from './InstallGuideModal.tsx';
+import { PushPrivacyNote } from './PrivacyPolicy.tsx';
 import { BellIcon, BellRingIcon, CloseIcon, DownloadIcon, MoonIcon, SunIcon } from './icons.tsx';
 
 interface HeaderProps {
@@ -34,6 +36,13 @@ export function Header({
   const [floatingHidden, setFloatingHidden] = useState(false);
   const headerRef = useRef<HTMLDivElement>(null);
   const hiddenRef = useRef(false);
+  const pushButtonRef = useRef<HTMLButtonElement>(null);
+  // 알림 모달의 포커스 관리: 열릴 때 안쪽으로 이동, Tab 순환, 닫히면 종 버튼으로 복귀.
+  const pushGuide = useModalDialog({
+    open: pushGuideOpen,
+    onClose: () => setPushGuideOpen(false),
+    returnFocusTo: pushButtonRef,
+  });
 
   // 전역 네비게이션 바: 아래로 스크롤하면 올라가서 사라지고, 위로 스크롤하면 다시 표시.
   // transform/opacity만 애니메이션해 60fps를 유지한다.
@@ -52,28 +61,20 @@ export function Header({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  useEffect(() => {
-    if (!pushGuideOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPushGuideOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [pushGuideOpen]);
-
   const togglePushGuide = () => {
-    setPushGuideOpen((v) => !v);
+    if (pushGuideOpen) pushGuide.close();
+    else setPushGuideOpen(true);
   };
 
   const handleTogglePush = () => {
     onTogglePush();
-    setPushGuideOpen(false);
+    pushGuide.close();
   };
 
   // 알림 모달을 닫고 설치를 실행한다 (Chromium 네이티브 프롬프트 / iOS 안내 모달).
   // 같은 클릭 핸들러에서 동기 호출하므로 prompt()의 사용자 활성화 조건을 충족한다.
   const handleInstall = () => {
-    setPushGuideOpen(false);
+    pushGuide.close();
     onInstall?.();
   };
 
@@ -156,6 +157,7 @@ export function Header({
           {showPushButton && (
             <div className="push-anchor">
               <button
+                ref={pushButtonRef}
                 type="button"
                 className={`glass-btn theme-toggle-btn push-toggle-btn icon-btn ${isPushSubscribed ? 'is-active' : ''}`}
                 onClick={togglePushGuide}
@@ -184,17 +186,23 @@ export function Header({
     </header>
     </div>
 
-    {/* 헤더의 backdrop-filter/transform 스태킹 컨텍스트에서 분리해 body에 렌더링 */}
+    {/* 헤더의 backdrop-filter/transform 스태킹 컨텍스트에서 분리해 body에 렌더링한다.
+        네이티브 <dialog>(showModal)가 top layer·배경 차단을 맡고, dialog 자체는 배경 클릭 영역,
+        안쪽 .push-guide 가 패널이다. */}
     {pushGuideOpen &&
       createPortal(
-        <div className="push-guide-backdrop" onClick={() => setPushGuideOpen(false)}>
-          <section
-            className="push-guide glass-panel-strong"
-            role="dialog"
-            aria-modal="true"
-            aria-label="썬데이 메이플 알림 안내"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <dialog
+          ref={pushGuide.dialogRef}
+          className="push-guide-backdrop"
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="썬데이 메이플 알림 안내"
+          onClose={pushGuide.onNativeClose}
+          onClick={pushGuide.onClick}
+          onKeyDown={pushGuide.onKeyDown}
+        >
+          <section className="push-guide glass-panel-strong">
             <div className="push-guide-header">
               <span className="push-guide-title">
                 {isPushSubscribed ? <BellRingIcon size={16} /> : <BellIcon size={16} />}
@@ -204,7 +212,7 @@ export function Header({
                 type="button"
                 className="secret-chat-close"
                 aria-label="알림 안내 닫기"
-                onClick={() => setPushGuideOpen(false)}
+                onClick={pushGuide.close}
               >
                 <CloseIcon size={16} />
               </button>
@@ -217,6 +225,7 @@ export function Header({
                   </p>
                   <IosInstallSteps />
                   <p className="push-guide-note">아이폰/아이패드는 브라우저 탭에서 알림이 오지 않아요. 홈 화면에 추가한 앱으로 열어 알림을 켜 주세요.</p>
+                  <PushPrivacyNote />
                 </>
               ) : isPushSubscribed ? (
                 <>
@@ -226,6 +235,7 @@ export function Header({
                   <p className="push-guide-status">
                     지금 <strong>알림이 켜져 있어요</strong>
                   </p>
+                  <PushPrivacyNote />
                   <button
                     type="button"
                     className="glass-btn push-guide-action"
@@ -246,6 +256,7 @@ export function Header({
                     <li>이미지 속 핵심 혜택 요약</li>
                     <li>언제든 끌 수 있어요</li>
                   </ul>
+                  <PushPrivacyNote />
                   <button
                     type="button"
                     className="glass-btn-primary push-guide-action"
@@ -259,7 +270,7 @@ export function Header({
               )}
             </div>
           </section>
-        </div>,
+        </dialog>,
         document.body,
       )}
     </>

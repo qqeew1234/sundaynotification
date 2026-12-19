@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // GitHub Actions 스케줄 동기화: 러너에서 넥슨 수집·요약·푸시까지 끝낸 뒤
 // Cloudflare KV(SUNDAY_KV)에 wrangler CLI로 직접 기록한다 (Worker HTTP 경유 없음).
-// 수집 로직은 worker/sync.ts 등을 그대로 재사용해 온디맨드 재검증과 동작을 일치시킨다.
+// 수집 로직은 worker/sync.ts 등을 그대로 재사용한다. Worker 런타임은 이 결과를 읽어 서빙하기만 한다.
 //
 // 사용법:
 //   node scripts/scheduled-sync.mjs
@@ -14,8 +14,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshDueArchivedNotices } from '../worker/archive.ts';
+import { probeImageDimensions } from '../worker/image-size.ts';
+import { createNoticeSanitizer } from './sanitize-notice.mjs';
 import {
   DEFAULT_NOTICE_FETCH_RETRY,
+  KV_CACHE_KEY,
+  KV_TTL_SECONDS,
   isNoticeEventActive,
   readCachedSundayEvent,
   readSyncState,
@@ -179,9 +183,35 @@ export function createRemoteKvStore(options = {}) {
   };
 }
 
-// /internal/sync 엔드포인트가 수행하던 순서를 그대로 실행한다:
-// 당일 1회 동기화 → (건너뛴 경우에만) 주기 갱신 → 만료 예정 아카이브 갱신.
+// 크기 저장 기능 이전에 받아온 진행 중 공지는 넥슨 조회를 멈춘 사이라 크기를 못 채운다.
+// 대표 이미지만 1회 조회해 캐시 공지에 덧붙인다. 본문과 fetchedAt 은 그대로라 수정 감지·푸시에 영향이 없다.
+export async function backfillActiveNoticeImageSize(kv, cached, fetchImpl = fetch) {
+  const notice = cached?.notice;
+  if (!notice?.imageUrl || notice.imageWidth) return false;
+  const size = await probeImageDimensions(notice.imageUrl, fetchImpl);
+  if (!size) return false;
+  await kv.put(
+    KV_CACHE_KEY,
+    JSON.stringify({
+      ...cached,
+      notice: { ...notice, imageWidth: size.width, imageHeight: size.height },
+    }),
+    { expirationTtl: KV_TTL_SECONDS }
+  );
+  console.log(
+    JSON.stringify({
+      message: 'active_notice_image_size_backfilled',
+      noticeId: notice.noticeId,
+      width: size.width,
+      height: size.height,
+    })
+  );
+  return true;
+}
+
+// 당일 1회 동기화 → (건너뛴 경우에만) 주기 갱신 → 만료 예정 아카이브 갱신 순서로 실행한다.
 // 이번 주 공지를 이미 받아왔으면 일요일(이벤트 종료)까지 넥슨 조회를 멈춘다.
+// probeImage·sanitizeHtml 은 러너 전용 후처리다(대표 이미지 크기 조회, 파서 기반 새니타이즈).
 export async function runScheduledSyncJob({
   kv,
   apiKey,
@@ -190,8 +220,19 @@ export async function runScheduledSyncJob({
   now = new Date(),
   fetchImpl = fetch,
   retry = null,
+  sanitizeHtml = null,
+  probeImage = true,
 }) {
-  const syncOptions = { vapid, gemini, ...(retry ? { fetchRetry: retry } : {}) };
+  const postProcess = {
+    probeImage,
+    ...(sanitizeHtml ? { sanitizeHtml } : {}),
+  };
+  const syncOptions = {
+    vapid,
+    gemini,
+    ...(retry ? { fetchRetry: retry } : {}),
+    ...postProcess,
+  };
   const cached = await readCachedSundayEvent(kv);
   const summaryPending = Boolean(cached?.summaryPendingSince && gemini?.apiKey?.trim());
   if (cached?.notice && !summaryPending && isNoticeEventActive(cached.notice, now)) {
@@ -203,7 +244,8 @@ export async function runScheduledSyncJob({
         dateEventEnd: cached.notice.dateEventEnd,
       })
     );
-    await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl);
+    if (probeImage) await backfillActiveNoticeImageSize(kv, cached, fetchImpl);
+    await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl, postProcess);
     return {
       scheduled: { action: 'skipped_active_notice', attempts: state?.attempts ?? 0 },
       periodic: { action: 'skipped_active_notice' },
@@ -218,7 +260,7 @@ export async function runScheduledSyncJob({
       : scheduled.action === 'failed'
         ? { action: 'skipped_after_scheduled' }
         : { action: 'skipped_fresh' };
-  await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl);
+  await refreshDueArchivedNotices(kv, apiKey, now, fetchImpl, postProcess);
   const ok = scheduled.action !== 'failed' && periodic.action !== 'failed';
   return { scheduled, periodic, ok };
 }
@@ -379,6 +421,8 @@ async function main() {
     process.exit(1);
   }
   const kv = createRemoteKvStore();
+  // 파서 기반 새니타이즈는 러너에서만 한다 (불러오지 못하면 null → 정규식 필터만 사용).
+  const sanitizeHtml = await createNoticeSanitizer();
   let result;
   try {
     result = await runScheduledSyncJob({
@@ -387,6 +431,7 @@ async function main() {
       vapid,
       gemini,
       retry: DEFAULT_NOTICE_FETCH_RETRY,
+      sanitizeHtml,
     });
   } finally {
     // 실패 경로에서도 동기화 상태/캐시 기록은 반영해 다음 실행의 재시도 판정을 유지한다.

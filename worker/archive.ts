@@ -1,5 +1,5 @@
-import type { SundayEventNotice } from './nexon.ts';
-import { refreshSundayEventNotice } from './nexon.ts';
+import type { NoticePostProcessOptions, SundayEventNotice } from './nexon.ts';
+import { applyParserSanitizer, refreshSundayEventNotice } from './nexon.ts';
 import { saveNoticeChange } from './change.ts';
 
 export const ARCHIVE_PREFIX = 'sunday:archive:v1:';
@@ -107,7 +107,8 @@ export async function refreshDueArchivedNotices(
   kv: ArchiveKv,
   apiKey: string,
   now: Date = new Date(),
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: NoticePostProcessOptions = {}
 ): Promise<void> {
   const attemptDate = now.toISOString().slice(0, 10);
   // 전역 실행일 게이트는 루프 중간 종료 시 미처리 공지까지 다음 날로 밀어낸다.
@@ -130,7 +131,11 @@ export async function refreshDueArchivedNotices(
       await kv.put(key.name, JSON.stringify(attempted), { expirationTtl: remainingTtl });
 
       try {
-        const notice = await refreshSundayEventNotice(record.notice, apiKey, fetchImpl);
+        const refreshed = await refreshSundayEventNotice(record.notice, apiKey, fetchImpl, {
+          probeImage: options.probeImage,
+        });
+        // 이미 파서로 정리된 공지만 다시 정리한다 (정규식 필터본 아카이브는 그대로 둔다).
+        const notice = applyParserSanitizer(refreshed, record.notice, options.sanitizeHtml);
         try {
           const change = await saveNoticeChange(kv, record.notice, notice, now);
           if (change) {

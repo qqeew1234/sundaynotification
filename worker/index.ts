@@ -53,6 +53,8 @@ async function renderPage(
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
+      // 여기에 no-transform 을 붙이면 Cloudflare 의 gzip/brotli 압축도 함께 꺼져 HTML 전송량이
+      // 5~7배 늘기 때문에 쓰지 않는다 (Cloudflare 주입 스크립트 대응은 README 의 운영 노트 참고).
       'Cache-Control': status >= 500 ? 'no-store' : 'public, max-age=60',
     },
   });

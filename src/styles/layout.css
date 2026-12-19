@@ -80,12 +80,6 @@
   opacity: 0.2;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hub-brand-img {
-    transition: none;
-  }
-}
-
 /* 서비스 로고 + 서비스명은 하나의 링크(/)로 묶는다 */
 .brand-link {
   display: inline-flex;
@@ -181,22 +175,45 @@
   background: var(--glass-bg-hover);
 }
 
-/* 알림 안내 모달 (종 아이콘) — body 포털 렌더링, 헤더 스태킹 컨텍스트와 분리 */
 .push-anchor {
   display: flex;
 }
 
-.push-guide-backdrop {
+/* 알림 안내 모달 (종 아이콘) — body 포털에 렌더링하는 네이티브 <dialog>.
+   showModal()이 top layer·배경 차단·포커스 이동을 맡는다. dialog 자체는 화면 전체 클릭 영역(배경)이고
+   안쪽 .push-guide 가 패널이다. */
+dialog.push-guide-backdrop {
   position: fixed;
   inset: 0;
+  /* showModal 을 쓸 수 없는 구형 브라우저 폴백(top layer 밖)에서 헤더·토스트 위로 올리기 위함 */
   z-index: 1000;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-default);
+  overflow: hidden;
+}
+
+dialog.push-guide-backdrop[open] {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+}
+
+dialog.push-guide-backdrop::backdrop {
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+}
+
+/* 비모달 폴백(open 속성만 사용)에서는 ::backdrop 이 그려지지 않으므로 dialog 가 직접 어둡게 덮는다 */
+dialog.push-guide-backdrop:not(:modal) {
+  background: rgba(0, 0, 0, 0.55);
 }
 
 .push-guide {
@@ -306,7 +323,7 @@
   padding: 0 12px;
   border-radius: 10px;
   background: var(--brand-gradient);
-  color: #fff;
+  color: var(--color-text-inverse);
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
@@ -314,7 +331,7 @@
 
 .header-actions .install-btn:hover:not(:disabled) {
   background: var(--brand-gradient);
-  color: #fff;
+  color: var(--color-text-inverse);
   filter: brightness(1.05);
 }
 
@@ -482,8 +499,9 @@
   padding: 4px 12px;
   border: 0;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--brand-primary) 15%, transparent);
-  color: var(--brand-primary);
+  /* 글자색과 배경색은 짝을 이루는 배지 토큰: 두 테마 모두 4.5:1 이상 */
+  background: var(--glass-badge-bg);
+  color: var(--glass-badge-text);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0;
@@ -493,6 +511,11 @@
   background: var(--glass-bg-subtle);
   border: 1px solid var(--glass-border-subtle);
   color: var(--color-text-subtle);
+}
+
+/* 예정: 아직 시작 전이라 채움 대신 테두리로 구분한다 (글자·배경은 진행 중과 같은 배지 토큰) */
+.specialist-badge.is-upcoming {
+  border: 1px solid var(--glass-badge-border);
 }
 
 .event-period {
@@ -537,7 +560,7 @@
 }
 
 .event-content a {
-  color: var(--brand-primary);
+  color: var(--color-link);
 }
 
 .event-content table {
@@ -632,12 +655,6 @@
   pointer-events: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .header-wrapper {
-    transition: none;
-  }
-}
-
 /* 실제 알약 모양 상단 바 */
 .glass-header.pill-navbar {
   /* 본문 컨테이너/푸터와 동일한 max-width 920 */
@@ -701,13 +718,13 @@
 
 .site-nav a:hover,
 .text-link:hover {
-  color: var(--brand-primary);
+  color: var(--color-link);
 }
 
 /* 활성화된 메뉴 */
 .nav-item.active,
 .site-nav a[aria-current="page"] {
-  color: var(--brand-primary);
+  color: var(--color-link);
   background: var(--glass-badge-bg);
   border-radius: 10px;
   font-weight: 600;
@@ -720,7 +737,7 @@
   padding: 5px 12px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--brand-primary) 12%, transparent);
-  color: var(--brand-primary);
+  color: var(--color-link);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.12em;
@@ -819,7 +836,8 @@ body::before {
   min-height: 36px;
   padding: 6px 16px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--brand-primary) 90%, transparent);
+  /* 반투명 배경은 글자 대비가 4.5:1에 못 미쳐 불투명한 강한 브랜드색을 쓴다 */
+  background: var(--brand-primary-strong);
   color: var(--color-text-inverse);
   font-size: 12px;
   font-weight: 600;
@@ -848,7 +866,7 @@ body::before {
 }
 
 .glass-btn:hover:not(:disabled) {
-  color: var(--brand-primary);
+  color: var(--color-link);
 }
 
 .event-content img {
@@ -1062,6 +1080,12 @@ body::before {
   margin-bottom: 0;
 }
 
+/* 다크 테마는 페이지 아래로 갈수록 배경이 밝은 코랄색으로 바뀌므로, 목록이 길어 아래쪽에 놓인 카드도
+   글자 대비가 유지되도록 반투명 배경 대신 거의 불투명한 카드색을 쓴다. */
+:root[data-theme="dark"] .archive-item a {
+  background: var(--glass-bg-strong);
+}
+
 .archive-item a:hover {
   box-shadow: var(--glass-shadow-dropdown);
 }
@@ -1085,7 +1109,7 @@ body::before {
 
 .archive-link-label,
 .text-link {
-  color: var(--brand-primary);
+  color: var(--color-link);
   font-size: 14px;
   font-weight: 700;
   text-decoration: none;
@@ -1098,7 +1122,11 @@ body::before {
 }
 
 .source-note a {
-  color: var(--brand-primary);
+  color: var(--color-link);
+  /* 14px 글자의 인라인 링크는 높이가 16px라 탭 영역이 24px 미만이 된다 → 세로 여백으로 확보 */
+  display: inline-block;
+  padding: 6px 2px;
+  margin: -6px 0;
 }
 
 :root[data-theme="dark"] .source-note {
@@ -1113,9 +1141,118 @@ body::before {
 }
 
 :root[data-theme="dark"] .source-note a {
-  color: #ffd6dc;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* 푸터 개인정보 처리방침 링크: 글자색은 주변 텍스트를 따라가고 밑줄로만 링크를 나타낸다 */
+.footer-link {
+  display: inline-block;
+  /* 12px 텍스트라도 탭 영역을 24px 이상으로 확보 */
+  padding: 6px 2px;
+  margin: -6px 0;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.push-guide-note a {
+  color: var(--color-link);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 개인정보 처리방침: 긴 본문을 위한 가독 폭의 글래스 카드 */
+.privacy-page {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-bg-strong) 62%, transparent);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--color-text-default);
+  line-height: 1.7;
+}
+
+.privacy-updated {
+  margin: 0;
+  color: var(--color-text-hint);
+  font-size: 13px;
+}
+
+.privacy-title {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: clamp(24px, 5vw, 32px);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+}
+
+.privacy-lead {
+  margin: 0;
+  color: var(--color-text-subtle);
+}
+
+.privacy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.privacy-section h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.privacy-section p {
+  margin: 0;
+}
+
+.privacy-section ul {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.privacy-section code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--glass-badge-bg);
+  color: var(--glass-badge-text);
+  font-size: 0.92em;
+}
+
+.privacy-section a {
+  color: var(--color-link);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 다크 테마는 긴 페이지의 아래쪽이 밝은 코랄색이 되므로 카드를 거의 불투명하게 채운다 */
+:root[data-theme="dark"] .privacy-page {
+  background: var(--glass-bg-strong);
+}
+
+@media (min-width: 640px) {
+  .privacy-page {
+    padding: 32px 36px;
+    gap: 22px;
+  }
 }
 
 @media (max-width: 720px) {

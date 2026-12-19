@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 // @ts-expect-error 타입 선언이 없는 .mjs 스크립트를 그대로 임포트한다
 import { buildScheduledSyncFailureMarkdown, createRemoteKvStore, isRetryableWranglerError, reportActionFailure, runScheduledSyncJob, summarizeScheduledSyncFailure } from '../scripts/scheduled-sync.mjs';
-import { KV_CACHE_KEY, KV_SYNC_STATE_KEY } from '../worker/sync.ts';
+// @ts-expect-error 타입 선언이 없는 .mjs 스크립트를 그대로 임포트한다
+import { createNoticeSanitizer } from '../scripts/sanitize-notice.mjs';
+import { KV_CACHE_KEY, KV_SYNC_STATE_KEY, runScheduledSync } from '../worker/sync.ts';
 import { getKstDateString } from '../worker/nexon.ts';
 import type { SundayEventNotice } from '../worker/nexon.ts';
 
@@ -304,6 +306,187 @@ test('runScheduledSyncJob: 성공 시 scheduled=synced, periodic=skipped_fresh, 
   assert.ok(kv.map.has(KV_SYNC_STATE_KEY));
 });
 
+// 넥슨 목 응답: 공지 1건(1425) + 상세 본문 + 넥슨 CDN 포스터(876x2339 PNG 헤더만)
+function createNexonMock(detailHtml: string) {
+  const imageCalls = { count: 0 };
+  const pngHeader = new Uint8Array(33);
+  pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  pngHeader.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
+  new DataView(pngHeader.buffer).setUint32(16, 876);
+  new DataView(pngHeader.buffer).setUint32(20, 2339);
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/notice-event/detail')) return Response.json({ contents: detailHtml });
+    if (url.includes('open.api.nexon.com')) {
+      return Response.json({
+        event_notice: [
+          {
+            title: '[썬데이 메이플] 테스트',
+            url: 'https://maplestory.nexon.com/News/Event/1425',
+            notice_id: 1425,
+            date: '2026-05-24T01:00:00.000Z',
+            date_event_start: '2026-05-24T01:00:00.000Z',
+            date_event_end: '2099-01-01T14:59:00.000Z',
+          },
+        ],
+      });
+    }
+    // 공지 웹 페이지 조회(수정본 확인용)는 본문 없는 페이지로 응답해 API 본문을 쓰게 한다
+    if (url.startsWith('https://maplestory.nexon.com/')) {
+      return new Response('<html><body></body></html>', { status: 200 });
+    }
+    if (url === 'https://lwi.nexon.com/poster.png') {
+      imageCalls.count++;
+      return new Response(pngHeader, { status: 206 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+  return { fetchImpl, imageCalls };
+}
+
+test('runScheduledSyncJob: 러너 후처리 — 새 공지는 파서 새니타이즈 표시와 대표 이미지 크기가 함께 저장된다', async () => {
+  const kv = createMockKv();
+  const { fetchImpl, imageCalls } = createNexonMock(
+    '<p onclick="steal()">본문</p><img src="https://lwi.nexon.com/poster.png">'
+  );
+  const seen: string[] = [];
+  const result = await runScheduledSyncJob({
+    kv,
+    apiKey: 'test-key',
+    now: JOB_NOW,
+    fetchImpl,
+    sanitizeHtml: (html: string) => {
+      seen.push(html);
+      return `${html}<!--parser-->`;
+    },
+  });
+  assert.equal(result.ok, true);
+  const expectedHtml =
+    '<p>본문</p><img src="https://lwi.nexon.com/poster.png" fetchpriority="high" decoding="async"><!--parser-->';
+  // 파서 새니타이저는 정규식 필터가 끝난 본문을 받는다
+  assert.deepEqual(seen, [
+    '<p>본문</p><img src="https://lwi.nexon.com/poster.png" fetchpriority="high" decoding="async">',
+  ]);
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? '{}') as {
+    notice: { contentsHtml: string; htmlSanitized?: boolean; imageWidth?: number; imageHeight?: number };
+  };
+  assert.equal(cached.notice.contentsHtml, expectedHtml);
+  assert.equal(cached.notice.htmlSanitized, true);
+  assert.equal(cached.notice.imageWidth, 876);
+  assert.equal(cached.notice.imageHeight, 2339);
+  assert.equal(imageCalls.count, 1);
+  // 아카이브 기록에도 같은 본문·표시가 남는다
+  const archived = JSON.parse(kv.map.get('sunday:archive:v1:1425') ?? '{}') as {
+    notice: { contentsHtml: string; htmlSanitized?: boolean };
+  };
+  assert.equal(archived.notice.contentsHtml, expectedHtml);
+  assert.equal(archived.notice.htmlSanitized, true);
+});
+
+test('runScheduledSyncJob: 새니타이저가 없거나 실패하면 정규식 필터본으로 저장하고 동기화는 계속된다', async () => {
+  const legacyHtml =
+    '<p>본문</p><img src="https://lwi.nexon.com/poster.png" fetchpriority="high" decoding="async">';
+  const sanitizers: Array<((html: string) => string) | undefined> = [
+    undefined,
+    () => '',
+    () => {
+      throw new Error('boom');
+    },
+  ];
+  for (const sanitizeHtml of sanitizers) {
+    const kv = createMockKv();
+    const { fetchImpl } = createNexonMock('<p>본문</p><img src="https://lwi.nexon.com/poster.png">');
+    const result = await runScheduledSyncJob({
+      kv,
+      apiKey: 'test-key',
+      now: JOB_NOW,
+      fetchImpl,
+      ...(sanitizeHtml ? { sanitizeHtml } : {}),
+    });
+    assert.equal(result.ok, true);
+    const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? '{}') as {
+      notice: { contentsHtml: string; htmlSanitized?: boolean };
+    };
+    assert.equal(cached.notice.contentsHtml, legacyHtml);
+    assert.equal(cached.notice.htmlSanitized, undefined);
+  }
+});
+
+test('runScheduledSync: 정규식 필터본으로 저장된 기존 공지에는 파서 새니타이즈를 뒤늦게 적용하지 않는다 (수정 오감지 방지)', async () => {
+  const legacyHtml =
+    '<p>본문</p><img src="https://cdn.example.com/sunday.png" fetchpriority="high" decoding="async">';
+  const kv = createMockKv({
+    [KV_CACHE_KEY]: {
+      fetchedAt: '2026-05-24T01:00:00.000Z',
+      notice: {
+        ...sampleNotice(1425),
+        endAt: '2099-01-01 23:59',
+        dateEventEnd: '2099-01-01T14:59:00.000Z',
+        contentsHtml: legacyHtml,
+      },
+    },
+  });
+  const { fetchImpl } = createNexonMock('<p>본문</p><img src="https://cdn.example.com/sunday.png">');
+  const seen: string[] = [];
+  const result = await runScheduledSync(kv, 'test-key', JOB_NOW, fetchImpl, {
+    sanitizeHtml: (html) => {
+      seen.push(html);
+      return `${html}<!--parser-->`;
+    },
+  });
+  assert.equal(result.action, 'synced');
+  // 같은 공지를 다시 받아도 본문은 그대로다 → 수정 이력이 남지 않고 수정 푸시도 나가지 않는다
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? '{}') as {
+    notice: { contentsHtml: string; htmlSanitized?: boolean };
+  };
+  assert.equal(cached.notice.contentsHtml, legacyHtml);
+  assert.equal(cached.notice.htmlSanitized, undefined);
+  assert.equal(seen.length, 0);
+  assert.equal([...kv.map.keys()].filter((key) => key.startsWith('sunday:notice-change:v1:')).length, 0);
+
+  // 반면 이미 파서로 정리된 공지는 다시 정리한다
+  const cleanedKv = createMockKv({
+    [KV_CACHE_KEY]: {
+      fetchedAt: '2026-05-24T01:00:00.000Z',
+      notice: {
+        ...sampleNotice(1425),
+        endAt: '2099-01-01 23:59',
+        dateEventEnd: '2099-01-01T14:59:00.000Z',
+        contentsHtml: `${legacyHtml}<!--parser-->`,
+        htmlSanitized: true,
+      },
+    },
+  });
+  await runScheduledSync(cleanedKv, 'test-key', JOB_NOW, fetchImpl, {
+    sanitizeHtml: (html) => `${html}<!--parser-->`,
+  });
+  const recleaned = JSON.parse(cleanedKv.map.get(KV_CACHE_KEY) ?? '{}') as {
+    notice: { contentsHtml: string; htmlSanitized?: boolean };
+  };
+  assert.equal(recleaned.notice.contentsHtml, `${legacyHtml}<!--parser-->`);
+  assert.equal(recleaned.notice.htmlSanitized, true);
+});
+
+test('createNoticeSanitizer: DOMPurify(jsdom) 파서로 스크립트·이벤트 핸들러·폼을 걷어내고 멱등이다', async () => {
+  const sanitize = await createNoticeSanitizer();
+  assert.ok(sanitize, 'jsdom·DOMPurify 가 있으면 새니타이저를 만들 수 있어야 한다');
+  if (!sanitize) return;
+  const dirty = [
+    '<div class="gen_container"><p onclick="steal()">안내 <a href="https://maplestory.nexon.com/News/Event/1">링크</a></p>',
+    '<script>alert(1)</script><style>body{display:none}</style>',
+    '<img src="https://lwi.nexon.com/a.png" onerror="alert(1)">',
+    '<form action="https://evil.example"><input name="q"><button>go</button></form>',
+    '<iframe src="https://evil.example"></iframe><svg onload="alert(1)"><circle /></svg><p>끝</p></div>',
+  ].join('');
+  const clean = sanitize(dirty);
+  assert.doesNotMatch(clean, /<script|<style|<form|<input|<button|<iframe|<svg|onclick|onerror|onload/i);
+  assert.match(clean, /<a href="https:\/\/maplestory\.nexon\.com\/News\/Event\/1">링크<\/a>/);
+  assert.match(clean, /<img src="https:\/\/lwi\.nexon\.com\/a\.png" fetchpriority="high" decoding="async">/);
+  assert.match(clean, /<p>끝<\/p>/);
+  // 클라이언트의 DOMPurify 와 같은 설정이라 다시 정리해도 결과가 같다
+  assert.equal(sanitize(clean), clean);
+});
+
 test('runScheduledSyncJob: scheduled 실패 시 periodic 중복 실행 없이 ok=false', async () => {
   const kv = createMockKv();
   let nexonCalls = 0;
@@ -491,6 +674,50 @@ test('runScheduledSyncJob: 이번 주 공지를 받아왔으면 일요일 종료
   assert.equal(result.scheduled.action, 'skipped_active_notice');
   assert.equal(result.scheduled.attempts, 2);
   assert.equal(result.periodic.action, 'skipped_active_notice');
+});
+
+test('runScheduledSyncJob: 진행 중 공지에 이미지 크기가 없으면 이미지만 1회 조회해 캐시에 덧붙인다 (본문·fetchedAt 유지)', async () => {
+  const fetchedAt = new Date(JOB_NOW.getTime() - 3600_000).toISOString();
+  const notice = {
+    ...sampleNotice(1450),
+    imageUrl: 'https://lwi.nexon.com/maplestory/2026/1217_sundaymaple/poster.png',
+  };
+  const kv = createMockKv({ [KV_CACHE_KEY]: { fetchedAt, notice } });
+  const png = new Uint8Array(33);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  png.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
+  new DataView(png.buffer).setUint32(16, 876);
+  new DataView(png.buffer).setUint32(20, 2339);
+  let imageCalls = 0;
+  let apiCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (String(input).startsWith('https://lwi.nexon.com/')) {
+      imageCalls++;
+      return new Response(png, { status: 200 });
+    }
+    apiCalls++;
+    throw new Error('진행 중인 공지는 넥슨 API 를 조회하면 안 됨');
+  }) as typeof fetch;
+
+  const result = await runScheduledSyncJob({ kv, apiKey: 'test-key', now: JOB_NOW, fetchImpl });
+
+  assert.equal(apiCalls, 0);
+  assert.equal(imageCalls, 1);
+  assert.equal(result.ok, true);
+  assert.equal(result.scheduled.action, 'skipped_active_notice');
+  const cached = JSON.parse(kv.map.get(KV_CACHE_KEY) ?? 'null') as {
+    fetchedAt: string;
+    notice: SundayEventNotice;
+  };
+  assert.equal(cached.fetchedAt, fetchedAt);
+  assert.equal(cached.notice.imageWidth, 876);
+  assert.equal(cached.notice.imageHeight, 2339);
+  assert.equal(cached.notice.contentsHtml, notice.contentsHtml);
+
+  // 크기가 이미 있으면 다시 조회하지 않는다
+  await runScheduledSyncJob({ kv, apiKey: 'test-key', now: JOB_NOW, fetchImpl });
+  assert.equal(imageCalls, 1);
+  assert.equal(apiCalls, 0);
 });
 
 test('runScheduledSyncJob: 공지가 끝난 뒤에는 다시 넥슨 조회를 재개한다', async () => {

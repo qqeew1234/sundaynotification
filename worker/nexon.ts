@@ -1,3 +1,5 @@
+import { probeImageDimensions } from './image-size.ts';
+
 const API_BASE = 'https://open.api.nexon.com/maplestory/v1';
 const DETAIL_FALLBACK = '상세 내용을 불러올 수 없습니다.';
 const FETCH_TIMEOUT_MS = 15_000;
@@ -31,6 +33,13 @@ export interface SundayEventNotice {
   endAt: string;
   dateEventEnd: string;
   contentsHtml: string;
+  // 대표 이미지(imageUrl)의 가로·세로 픽셀. 스케줄 러너가 이미지 앞부분을 조회해 채운다 (없을 수 있다).
+  // 렌더 시점에 첫 <img>의 width/height 로 싣는다 — 본문(contentsHtml)은 건드리지 않으므로
+  // 수정 감지(noticeChanges)에 영향이 없다.
+  imageWidth?: number;
+  imageHeight?: number;
+  // contentsHtml 이 러너의 파서 기반 새니타이저(DOMPurify)까지 거쳤다는 표시. 없으면 정규식 필터본이다.
+  htmlSanitized?: boolean;
   // KV(sunday:ai-summary:v1:{noticeId})에 저장된 AI 요약. API/SSR 응답 조립 시점에만
   // 채워 넣는 읽기 전용 필드이며, 원본 공지(KV 캐시/아카이브)에는 저장하지 않는다.
   summary?: string;
@@ -172,6 +181,81 @@ export function sanitizeNoticeHtml(html: string): string {
     imgIndex++;
     return extra ? `<img${attrs}${extra}>` : match;
   });
+}
+
+// 대표 이미지에 저장해 둔 가로·세로 크기를 width/height 속성으로 싣는다. 브라우저는 이 값으로
+// 로드 전에 종횡비를 계산해 공간을 확보한다 (CSS 의 width:100%; height:auto 와 함께 동작).
+// 첫 <img>의 src 가 imageUrl 과 다르면(썸네일만 있는 경우 등) 아무것도 바꾸지 않는다.
+// SSR 과 클라이언트가 같은 입력에서 같은 결과를 내야 하므로 순수 함수로 둔다.
+export function withLeadImageSize(
+  html: string,
+  notice: { imageUrl: string; imageWidth?: number; imageHeight?: number }
+): string {
+  const { imageUrl, imageWidth, imageHeight } = notice;
+  if (
+    !imageUrl ||
+    !Number.isInteger(imageWidth) ||
+    !Number.isInteger(imageHeight) ||
+    !imageWidth ||
+    !imageHeight
+  ) {
+    return html;
+  }
+  let seen = false;
+  return html.replace(/<img\b([^>]*)>/gi, (match, attrs: string) => {
+    if (seen) return match;
+    seen = true;
+    const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    const rawSrc = (src?.[1] ?? src?.[2] ?? src?.[3] ?? '').replace(/&amp;/gi, '&');
+    if (sanitizeUrl(rawSrc) !== sanitizeUrl(imageUrl)) return match;
+    let next = attrs;
+    if (!/\bwidth\s*=/i.test(attrs)) next += ` width="${imageWidth}"`;
+    if (!/\bheight\s*=/i.test(attrs)) next += ` height="${imageHeight}"`;
+    return next === attrs ? match : `<img${next}>`;
+  });
+}
+
+// 러너 전용 후처리 옵션. Worker 런타임(방문자 요청)에서는 쓰지 않는다.
+export interface NoticePostProcessOptions {
+  // 대표 이미지 앞부분을 조회해 가로·세로 크기를 구한다.
+  probeImage?: boolean;
+  // 정규식 필터 뒤에 한 번 더 적용하는 파서 기반 새니타이저(DOMPurify).
+  sanitizeHtml?: (html: string) => string;
+}
+
+async function probeLeadImage(
+  notice: Pick<SundayEventNotice, 'imageUrl'>,
+  fetchImpl: typeof fetch
+): Promise<Pick<SundayEventNotice, 'imageWidth' | 'imageHeight'>> {
+  const dimensions = await probeImageDimensions(notice.imageUrl, fetchImpl);
+  return dimensions ? { imageWidth: dimensions.width, imageHeight: dimensions.height } : {};
+}
+
+// 파서 기반 새니타이즈는 "처음 저장하는 공지" 또는 "이미 파서로 정리된 공지"에만 적용한다.
+// 정규식 필터본으로 저장돼 있던 공지에 뒤늦게 적용하면 본문이 달라져 수정으로 오감지되고,
+// 그 결과 구독자에게 내용이 같은 수정 푸시가 나갈 수 있다. 실패하면 정규식 필터본을 그대로 쓴다.
+export function applyParserSanitizer(
+  current: SundayEventNotice,
+  previous: Pick<SundayEventNotice, 'noticeId' | 'htmlSanitized'> | null | undefined,
+  sanitizeHtml: ((html: string) => string) | undefined
+): SundayEventNotice {
+  if (!sanitizeHtml) return current;
+  const isNewNotice = !previous || previous.noticeId !== current.noticeId;
+  if (!isNewNotice && previous?.htmlSanitized !== true) return current;
+  try {
+    const cleaned = sanitizeHtml(current.contentsHtml);
+    if (typeof cleaned !== 'string' || !cleaned.trim()) return current;
+    return { ...current, contentsHtml: cleaned, htmlSanitized: true };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'notice_parser_sanitize_failed',
+        noticeId: current.noticeId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return current;
+  }
 }
 
 const WEB_NOTICE_HOST = 'maplestory.nexon.com';
@@ -391,7 +475,8 @@ export async function fetchSundayEvent(
   apiKey: string,
   now: Date = new Date(),
   fetchImpl: typeof fetch = fetch,
-  throwOnDetailError: boolean = false
+  throwOnDetailError: boolean = false,
+  options: NoticePostProcessOptions = {}
 ): Promise<SundayEventApiResponse> {
   const list = await getJson<EventNoticeResponse>(fetchImpl, `${API_BASE}/notice-event`, apiKey);
   const latest = pickLatestSundayEvent(list.event_notice ?? [], now);
@@ -433,7 +518,7 @@ export async function fetchSundayEvent(
     }
     const contents = resolved.contentsHtml;
     const imageUrl = extractFirstImageUrl(contents) || sanitizeUrl(latest.thumbnail_url ?? '');
-    notice = {
+    const baseNotice: SundayEventNotice = {
       noticeId: latest.notice_id,
       title: resolved.webTitle?.trim() || latest.title,
       url: sanitizeUrl(latest.url),
@@ -443,6 +528,11 @@ export async function fetchSundayEvent(
       dateEventEnd: latest.date_event_end,
       contentsHtml: contents,
     };
+    // 러너 전용: 대표 이미지 크기를 조회해 싣는다 (기본은 끄짐 — 조회가 늘어나므로).
+    notice =
+      options.probeImage && imageUrl
+        ? { ...baseNotice, ...(await probeLeadImage(baseNotice, fetchImpl)) }
+        : baseNotice;
   }
 
   return {
@@ -457,7 +547,8 @@ export async function fetchSundayEvent(
 export async function refreshSundayEventNotice(
   notice: SundayEventNotice,
   apiKey: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options: NoticePostProcessOptions = {}
 ): Promise<SundayEventNotice> {
   let detail: EventDetailResponse | null = null;
   let detailError: unknown = null;
@@ -481,10 +572,20 @@ export async function refreshSundayEventNotice(
     throw detailError;
   }
   const contentsHtml = resolved.contentsHtml;
+  const leadImageUrl = extractFirstImageUrl(contentsHtml);
+  // 대표 이미지가 바뀌었거나 크기를 모르는 공지만 다시 조회한다. 이미 알고 있으면 그대로 유지한다.
+  const imageChanged = Boolean(leadImageUrl) && leadImageUrl !== notice.imageUrl;
+  const probed =
+    options.probeImage && leadImageUrl && (imageChanged || !notice.imageWidth)
+      ? await probeImageDimensions(leadImageUrl, fetchImpl)
+      : null;
   return {
     ...notice,
     title: resolved.webTitle?.trim() || detail?.title?.trim() || notice.title,
     contentsHtml,
-    imageUrl: extractFirstImageUrl(contentsHtml) || notice.imageUrl,
+    imageUrl: leadImageUrl || notice.imageUrl,
+    // 바뀐 이미지의 크기를 못 구하면 옛 크기가 잘못 싣히지 않도록 비운다.
+    ...(imageChanged && !probed ? { imageWidth: undefined, imageHeight: undefined } : {}),
+    ...(probed ? { imageWidth: probed.width, imageHeight: probed.height } : {}),
   };
 }

@@ -6,18 +6,21 @@ import {
   deleteSubscription,
   dispatchTestPush,
   isValidPushEndpoint,
+  resolveAllowedPushHosts,
+  resolveMaxSubscriptions,
   saveSubscription,
   validatePushSubscription,
 } from './push.ts';
 import type { VapidConfig } from './push.ts';
 import {
   attachAiSummary,
+  isSyncStale,
   readCachedAiSummary,
   readCachedSundayEvent,
   toApiResponse,
 } from './sync.ts';
 import type { KvStore } from './sync.ts';
-import { isLocalDevHost, withSecurityHeaders } from './security.ts';
+import { isLocalDevHost, secretsMatch, withSecurityHeaders } from './security.ts';
 import { SITE_ORIGIN } from './seo.ts';
 
 // Worker 런타임은 동기화하지 않는다: KV에 기록된 캐시를 읽어 서빙할 뿐,
@@ -31,6 +34,9 @@ export interface WorkerEnv {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   PUSH_TEST_SECRET?: string;
+  // 선택 값. 구독을 받을 푸시 서비스 호스트(쉼표 구분, 기본 목록에 추가)와 구독 수 상한.
+  PUSH_ALLOWED_ENDPOINT_HOSTS?: string;
+  PUSH_MAX_SUBSCRIPTIONS?: string;
 }
 
 export type RenderPageFn = (
@@ -108,6 +114,7 @@ function isKnownPagePath(pathname: string): boolean {
     pathname === '/events/' ||
     pathname === '/robots.txt' ||
     pathname === '/sitemap.xml' ||
+    pathname === '/privacy' ||
     /^\/events\/\d+\/?$/.test(pathname) ||
     pathname.startsWith('/events/')
   );
@@ -196,11 +203,16 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       const urls = [
         `<url><loc>${SITE_ORIGIN}/</loc>${cached ? `<lastmod>${cached.fetchedAt.slice(0, 10)}</lastmod>` : ''}</url>`,
         `<url><loc>${SITE_ORIGIN}/events</loc>${latestRefreshedAt ? `<lastmod>${latestRefreshedAt.slice(0, 10)}</lastmod>` : ''}</url>`,
+        `<url><loc>${SITE_ORIGIN}/privacy</loc></url>`,
         ...records.map((record) => `<url><loc>${SITE_ORIGIN}/events/${record.notice.noticeId}</loc><lastmod>${record.refreshedAt.slice(0, 10)}</lastmod></url>`),
       ];
       return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join('')}</urlset>`, {
         headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
+    }
+    // 개인정보 처리방침: KV를 읽지 않는 정적 SSR 페이지.
+    if (url.pathname === '/privacy') {
+      return deps.renderPage(request, env, { kind: 'privacy' });
     }
     if (url.pathname === '/events' || url.pathname === '/events/') {
       if (live) {
@@ -249,7 +261,12 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       } catch {
         response = emptyBody('error', '서버에 연결할 수 없습니다.', now);
       }
-      return deps.renderPage(request, env, { kind: 'home', data: response }, pageStatus);
+      return deps.renderPage(
+        request,
+        env,
+        { kind: 'home', data: response, renderedAt: now.toISOString() },
+        pageStatus
+      );
     }
     // Vite dev 내부 모듈 경로(/@vite/client, /@react-refresh, /src/...)는
     // 워커가 아닌 Vite/ASSETS 미들웨어가 처리해야 한다. 여기서 404 SSR로 가로채면
@@ -270,14 +287,25 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       return Response.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
     }
     const body = await readBoundedJson(request);
-    const sub = validatePushSubscription(body);
+    // 등록은 주요 푸시 서비스 호스트만 받는다 (SSRF 성 가짜 구독·KV 쓰기 남용 방지).
+    const sub = validatePushSubscription(body, {
+      allowedHosts: resolveAllowedPushHosts(env.PUSH_ALLOWED_ENDPOINT_HOSTS),
+    });
     if (!sub) {
       return Response.json(
         { error: '유효하지 않은 푸시 구독 정보입니다.' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
-    await saveSubscription(env.SUNDAY_KV, sub);
+    const saved = await saveSubscription(env.SUNDAY_KV, sub, new Date(), {
+      maxSubscriptions: resolveMaxSubscriptions(env.PUSH_MAX_SUBSCRIPTIONS),
+    });
+    if (saved.outcome === 'limit_reached') {
+      return Response.json(
+        { error: '지금은 알림 구독을 받을 수 없습니다. 잠시 후 다시 시도해 주세요.', code: 'subscription_limit_reached' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     return Response.json(
       { status: 'subscribed' },
       { status: 201, headers: { 'Cache-Control': 'no-store' } }
@@ -306,10 +334,11 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
   }
 
   // 테스트 알림 발송: PUSH_TEST_SECRET 헤더 인증이 있을 때만 연다 (미설정 시 fail-closed 403).
+  // 기본은 드라이런이고 본문에 send: true 가 명시돼야 실제 발송한다 (전 구독자에게 실수로 보내는 것을 막는다).
   async function handleTestPush(request: Request, env: WorkerEnv): Promise<Response> {
-    const secret = env.PUSH_TEST_SECRET?.trim();
-    const provided = request.headers.get('x-push-test-secret')?.trim();
-    if (!secret || !provided || provided !== secret) {
+    const secret = env.PUSH_TEST_SECRET?.trim() ?? '';
+    const provided = request.headers.get('x-push-test-secret')?.trim() ?? '';
+    if (!secret || !(await secretsMatch(provided, secret))) {
       return Response.json({ error: 'Forbidden' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
     }
     const vapid = getVapidConfig(env);
@@ -325,7 +354,8 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
       typeof record.message === 'string' && record.message.trim()
         ? record.message.trim().slice(0, 200)
         : '푸시 테스트 알림입니다. 이 알림이 보이면 테스트 성공이에요.';
-    const dryRun = record.dry_run === true || record.dryRun === true;
+    // 실제 발송은 send: true (또는 명시적 dry_run: false)일 때만. dry_run 생략·기타 값은 드라이런이다.
+    const dryRun = !(record.send === true || record.dry_run === false || record.dryRun === false);
     const sundayMode = record.mode === 'sunday';
     let payloadData: ReturnType<typeof buildSundayPushPayload>;
     if (sundayMode) {
@@ -388,6 +418,9 @@ export function createHandler(deps: { renderPage: RenderPageFn }) {
           service: 'sundaynotification',
           lastSyncAt: cached?.fetchedAt ?? null,
           summaryPending: Boolean(cached?.summaryPendingSince),
+          summaryPendingSince: cached?.summaryPendingSince ?? null,
+          // 러너 정체 감지용. 상태 코드는 200으로 두고 본문으로 알린다.
+          stale: isSyncStale(cached, new Date()),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );

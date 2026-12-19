@@ -8,6 +8,7 @@ import { EventCard } from './components/EventCard.tsx';
 import { Header } from './components/Header.tsx';
 import { InstallGuideModal } from './components/InstallGuideModal.tsx';
 import { IosInstallNotice } from './components/IosInstallNotice.tsx';
+import { PrivacyPolicy } from './components/PrivacyPolicy.tsx';
 import { AlertCircleIcon, RefreshIcon } from './components/icons.tsx';
 import { usePwaInstall } from './hooks/usePwaInstall.ts';
 import { usePushNotification } from './hooks/usePushNotification.ts';
@@ -78,11 +79,11 @@ export default function App({ initialPage }: AppProps = {}) {
     </button>
   );
 
-  // AI 요약 + ?notice={noticeId} 링크를 합친 공유 문구를 만든다 — 공식 공지 주소가 아니다.
+  // AI 요약 + 공유 주소를 합친 공유 문구를 만든다 — 공식 공지 주소가 아니다.
   // 안드로이드 카카오톡은 url을 분리해 넘기면 text를 무시하고, title이 있으면
   // "title - text"로 강제 결합해 중복되므로 { text }만 전달한다.
-  const shareLink = async (notice: SundayEventNotice) => {
-    const text = buildShareText(notice);
+  const shareLink = async (notice: SundayEventNotice, options: { archived?: boolean } = {}) => {
+    const text = buildShareText(notice, options);
     if (navigator.share) {
       try {
         await navigator.share({ text });
@@ -105,6 +106,8 @@ export default function App({ initialPage }: AppProps = {}) {
   if (initialPage?.kind === 'archive') {
     body = (
       <section className="archive-page">
+        {/* 페이지 제목: 항목별 제목(h2)과 겹치지 않게 화면에서는 숨기고 스크린리더·검색용으로만 둔다 */}
+        <h1 className="sr-only">지난 썬데이</h1>
         {initialPage.events.length ? (
           <ol className="archive-list">
             {initialPage.events.map((event) => (
@@ -128,11 +131,14 @@ export default function App({ initialPage }: AppProps = {}) {
         <EventCard
           notice={initialPage.event}
           archived
-          onShare={(notice) => void shareLink(notice)}
+          referenceTime={initialPage.refreshedAt}
+          onShare={(notice) => void shareLink(notice, { archived: true })}
         />
         <p className="source-note">공식 안내 내용은 <a href={initialPage.event.url} target="_blank" rel="noopener noreferrer">넥슨 공지</a>에서 확인하세요. Data based on NEXON Open API.</p>
       </>
     );
+  } else if (initialPage?.kind === 'privacy') {
+    body = <PrivacyPolicy />;
   } else if (initialPage?.kind === 'not-found') {
     body = (
       <section className="state-card">
@@ -174,6 +180,8 @@ export default function App({ initialPage }: AppProps = {}) {
       body = (
         <EventCard
           notice={data.notice}
+          // 서버가 그린 데이터일 때만 그 시점(renderedAt)을 첫 렌더 기준으로 넘긴다.
+          referenceTime={initialPage?.kind === 'home' && initialPage.data === data ? initialPage.renderedAt : null}
           onShare={(notice) => void shareLink(notice)}
         />
       );
@@ -197,7 +205,7 @@ export default function App({ initialPage }: AppProps = {}) {
             navCurrent={
               initialPage?.kind === 'archive' || initialPage?.kind === 'event'
                 ? 'archive'
-                : initialPage?.kind === 'not-found'
+                : initialPage?.kind === 'not-found' || initialPage?.kind === 'privacy'
                   ? null
                   : 'home'
             }
@@ -221,10 +229,14 @@ export default function App({ initialPage }: AppProps = {}) {
         </div>
         <footer className="app-footer">
           <div className="footer-bar">
-            <p className="footer-source">Data based on NEXON Open API</p>
+            <p className="footer-source">
+              Data based on NEXON Open API
+              <span className="footer-sep" aria-hidden="true">·</span>
+              <a className="footer-link" href="/privacy">개인정보 처리방침</a>
+            </p>
             <p className="footer-status">
               <span className="footer-dot" aria-hidden="true" />
-              <span>매일 오전 10시 자동 갱신</span>
+              <span>매일 오전 자동 갱신</span>
               {checkedAt && formatFooterCheckedAt(checkedAt) && (
                 <>
                   <span className="footer-sep" aria-hidden="true">·</span>

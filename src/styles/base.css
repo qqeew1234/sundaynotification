@@ -123,7 +123,7 @@ input {
   border: 0;
   border-radius: 0;
   background: var(--brand-gradient);
-  color: #ffffff;
+  color: var(--color-text-inverse);
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
@@ -169,6 +169,21 @@ input:focus-visible {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* 모션 감소: 스크롤·모달·토스트·배너·버튼의 움직임을 끈다. 애니메이션은 0.01ms 단축이 아니라
+   아예 없앤다 — 토스트처럼 끝 상태(opacity 0)로 채우는 애니메이션을 단축하면 토스트가 안 보인다. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 

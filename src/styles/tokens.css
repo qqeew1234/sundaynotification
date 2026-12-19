@@ -7,14 +7,17 @@
   --brand-primary: #456b95;
   --brand-primary-strong: #345778;
   --brand-secondary: #8fb8e0;
-  --brand-gradient: linear-gradient(135deg, #8fb8e0 0%, #547da6 100%);
+  /* CTA 버튼 배경: 흰 글씨(--color-text-inverse)가 그라디언트 전 구간 4.5:1 이상인 어두운 톤 */
+  --brand-gradient: linear-gradient(135deg, #456b95 0%, #345778 100%);
+  /* 표면 위 브랜드색 텍스트(활성 내비·링크): 밝은 표면에서 4.5:1 이상 */
+  --color-link: #345778;
   --brand-glow: rgba(69, 107, 149, 0.2);
 
   /* 텍스트 계층 (WCAG AA 이상 가독성 확보) */
   --color-text-strong: #0f172a;
   --color-text-default: #1e293b;
   --color-text-subtle: #475569;
-  --color-text-hint: #64748b;
+  --color-text-hint: #4d5b6d;
   --color-text-disabled: #94a3b8;
   --color-text-inverse: #ffffff;
 
@@ -89,13 +92,16 @@
   --brand-primary: #f0a0ad;
   --brand-primary-strong: #e58a86;
   --brand-secondary: #bd78b2;
-  --brand-gradient: linear-gradient(135deg, #8c4f8e 0%, #e58a86 100%);
+  /* CTA 버튼 배경: 어두운 글씨(--color-text-inverse)가 전 구간 4.5:1 이상인 밝은 톤 */
+  --brand-gradient: linear-gradient(135deg, #f0a0ad 0%, #e58a86 100%);
+  /* 표면 위 브랜드색 텍스트: 어두운 카드·푸터 위에서 4.5:1 이상 */
+  --color-link: #ffd6dc;
   --brand-glow: rgba(229, 138, 134, 0.28);
 
   --color-text-strong: #f8fafc;
   --color-text-default: #e2e8f0;
   --color-text-subtle: #94a3b8;
-  --color-text-hint: #64748b;
+  --color-text-hint: #b4c0cf;
   --color-text-disabled: #475569;
   --color-text-inverse: #0f172a;
 

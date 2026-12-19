@@ -8,3 +8,7 @@
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
 VAPID_SUBJECT=mailto:admin@yunyun.page
+
+# 로컬에서 POST /api/push/test 와 scripts/test-push.mjs 을 쓸 때 필요한 값 (아무 값이나 지정).
+# 운영은 이 파일과 무관하게 Cloudflare 에서만 수동 등록하는 런타임 전용 시크릿이다 (npx wrangler secret put PUSH_TEST_SECRET).
+PUSH_TEST_SECRET=
