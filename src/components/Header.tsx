@@ -91,7 +91,7 @@ export function Header({
       ref={headerRef}
       className={`header-wrapper${floatingHidden ? ' is-floating-hidden' : ''}`}
     >
-    <header className="glass-header pill-navbar glass-panel">
+    <header className="site-header">
       <div className="header-top-row">
         <div className="brand-group">
           <a
@@ -124,23 +124,6 @@ export function Header({
           </a>
         </div>
 
-        <nav className="site-nav" aria-label="주요 메뉴">
-          <a
-            className={`nav-item${navCurrent === 'home' ? ' active' : ''}`}
-            href="/"
-            aria-current={navCurrent === 'home' ? 'page' : undefined}
-          >
-            이번 주 썬데이
-          </a>
-          <a
-            className={`nav-item${navCurrent === 'archive' ? ' active' : ''}`}
-            href="/events"
-            aria-current={navCurrent === 'archive' ? 'page' : undefined}
-          >
-            지난 썬데이
-          </a>
-        </nav>
-
         <div className="header-actions">
           {showInstallButton && onInstall && (
             <button
@@ -167,7 +150,7 @@ export function Header({
                 aria-label={isPushSubscribed ? '썬데이 메이플 푸시 알림 설정 열기' : '썬데이 메이플 푸시 알림 안내 열기'}
                 title="썬데이 메이플 알림 안내"
               >
-                {isPushSubscribed ? <BellRingIcon size={19} /> : <BellIcon size={19} />}
+                {isPushSubscribed ? <BellRingIcon size={20} /> : <BellIcon size={20} />}
               </button>
             </div>
           )}
@@ -178,11 +161,27 @@ export function Header({
             aria-label={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'}
             title={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'}
           >
-            {isDark ? <SunIcon size={19} /> : <MoonIcon size={19} />}
+            {isDark ? <SunIcon size={20} /> : <MoonIcon size={20} />}
           </button>
         </div>
       </div>
     </header>
+    <nav className="site-nav" aria-label="주요 메뉴">
+      <a
+        className={`nav-item${navCurrent === 'home' ? ' active' : ''}`}
+        href="/"
+        aria-current={navCurrent === 'home' ? 'page' : undefined}
+      >
+        이번 주 썬데이
+      </a>
+      <a
+        className={`nav-item${navCurrent === 'archive' ? ' active' : ''}`}
+        href="/events"
+        aria-current={navCurrent === 'archive' ? 'page' : undefined}
+      >
+        지난 썬데이
+      </a>
+    </nav>
     </div>
 
     {/* 헤더의 backdrop-filter/transform 스태킹 컨텍스트에서 분리해 body에 렌더링한다.

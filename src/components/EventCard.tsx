@@ -111,7 +111,7 @@ export function EventCard({ notice, archived = false, onShare, referenceTime = n
   const badgeState = getEventBadgeState(notice, archived, now);
 
   return (
-    <article className="event-panel glass-card">
+    <article className="event-panel">
       <div className="event-head">
         <div className="event-badges">
           <span className={`specialist-badge is-${badgeState}`}>
@@ -131,15 +131,14 @@ export function EventCard({ notice, archived = false, onShare, referenceTime = n
               href={safeUrl}
               target="_blank"
               rel="noopener noreferrer"
+              aria-label="공식 공지 보기"
             >
-              <ExternalLinkIcon size={16} />
-              <span className="event-action-label-full">공식 공지 보기</span>
-              <span className="event-action-label-short">공지</span>
+              <span>공지</span>
+              <ExternalLinkIcon size={14} />
             </a>
           )}
           <button type="button" className="glass-btn" aria-label="공유하기" onClick={() => onShare(notice)}>
-            <ShareIcon size={16} />
-            <span className="share-label">공유하기</span>
+            <ShareIcon size={18} />
           </button>
         </div>
       </div>
